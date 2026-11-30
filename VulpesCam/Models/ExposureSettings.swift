@@ -101,6 +101,11 @@ public struct ExposureSettings: Equatable, Sendable, Codable {
     /// Normalized lens position from 0.0 (nearest) to 1.0 (infinity).
     public var focusPosition: Float = 0.5
 
+    /// Whether any manual sensor override is active (requires a physical sensor rather than virtual multi-camera).
+    public var requiresPhysicalSensor: Bool {
+        isManualExposure || isManualWhiteBalance || isManualFocus
+    }
+
     public init() {}
 
     public mutating func clampAll() {

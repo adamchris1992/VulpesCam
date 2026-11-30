@@ -17,27 +17,29 @@ private final class CaptureSessionHolder: @unchecked Sendable {
     let movieOutput = AVCaptureMovieFileOutput()
     var viewfinderRenderer: MetalViewfinderRenderer?
     var isConfigured = false
+    var basePinchDeviceZoom: CGFloat = 1.0
+    var basePinchDisplayZoom: CGFloat = 1.0
 }
 
 /// Core AVFoundation sensor engine for VulpesCam.
 /// Implements preview-first Deferred Start (<300ms cold-start target),
-/// explicit physical lens switching with Macro Lock, full manual exposure/WB/focus,
-/// HEIF/JPEG/ProRAW 12&48MP photo capture, and 4K HEVC/ProRes video recording.
+/// explicit physical lens switching with Macro Auto/On/Off, pinch-to-zoom,
+/// full manual exposure/WB/focus, HEIF/JPEG/ProRAW 12&48MP photo capture,
+/// and 4K HEVC/ProRes video recording.
 @MainActor
 final class CameraEngine: NSObject, ObservableObject {
     // MARK: - Published State
 
     @Published var selectedLens: LensOption = .wide24
-    @Published var macroLockEnabled: Bool = true
+    @Published var macroMode: MacroMode = .auto
     @Published var exposure: ExposureSettings = ExposureSettings()
     @Published var captureFormat: CaptureFormat = .heif
-    @Published var mirrorToCustomAlbum: Bool = true
+    @Published private(set) var displayZoomFactor: CGFloat = 1.0
 
     @Published private(set) var isSessionRunning: Bool = false
     @Published private(set) var isRecordingVideo: Bool = false
     @Published private(set) var isBulbCapturing: Bool = false
     @Published private(set) var bulbElapsedSeconds: Double = 0.0
-    @Published private(set) var coldStartDurationMs: Double?
     @Published private(set) var availableLenses: [LensOption] = LensOption.allCases
     @Published private(set) var supportsProRAW: Bool = false
     @Published private(set) var supports48MP: Bool = false
@@ -55,25 +57,18 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private let hardware = CaptureSessionHolder()
     private let photoLibraryService = PhotoLibraryService()
-    private var startTimestamp: CFAbsoluteTime = 0
     private var bulbTimer: Timer?
     private var bulbStartTimestamp: CFAbsoluteTime = 0
     private var activePhotoDelegates: [Int64: PhotoCaptureCoordinator] = [:]
 
     override init() {
         super.init()
-        hardware.viewfinderRenderer = MetalViewfinderRenderer { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.coldStartDurationMs == nil, self.startTimestamp > 0 else { return }
-                self.coldStartDurationMs = (CFAbsoluteTimeGetCurrent() - self.startTimestamp) * 1000.0
-            }
-        }
+        hardware.viewfinderRenderer = MetalViewfinderRenderer()
     }
 
     // MARK: - Lifecycle & Cold-Start Pipeline
 
     func start() {
-        startTimestamp = CFAbsoluteTimeGetCurrent()
         Task {
             let videoStatus = AVCaptureDevice.authorizationStatus(for: .video)
             if videoStatus == .notDetermined {
@@ -105,8 +100,9 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private func configureAndStartSession() {
         let initialLens = selectedLens
-        let initialMacroLock = macroLockEnabled
+        let initialMacroMode = macroMode
         let initialFormat = captureFormat
+        let initialExposure = exposure
         let hw = hardware
 
         hw.sessionQueue.async { [weak self] in
@@ -117,7 +113,11 @@ final class CameraEngine: NSObject, ObservableObject {
                 hw.session.sessionPreset = initialFormat.isVideo ? .hd4K3840x2160 : .photo
 
                 // 1. Primary video input + preview-critical VideoDataOutput (Deferred Start = false)
-                if let (device, zoom) = Self.resolveDevice(for: initialLens, macroLock: initialMacroLock),
+                if let (device, zoom) = Self.resolveDevice(
+                    for: initialLens,
+                    macroMode: initialMacroMode,
+                    requiresPhysicalForManual: initialExposure.requiresPhysicalSensor
+                ),
                    let input = try? AVCaptureDeviceInput(device: device),
                    hw.session.canAddInput(input) {
                     hw.session.addInput(input)
@@ -191,17 +191,64 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Physical Lens Switching & Macro Lock
+    // MARK: - Physical Lens Switching, Macro Mode & Pinch-to-Zoom
 
     func selectLens(_ lens: LensOption) {
         selectedLens = lens
-        let macroLock = macroLockEnabled
+        displayZoomFactor = Self.displayZoom(for: lens)
+        reconfigureActiveDevice()
+    }
+
+    func setMacroMode(_ mode: MacroMode) {
+        macroMode = mode
+        if mode == .on {
+            selectedLens = .ultraWide
+            displayZoomFactor = 0.5
+        } else {
+            displayZoomFactor = Self.displayZoom(for: selectedLens)
+        }
+        reconfigureActiveDevice()
+    }
+
+    func beginPinchZoom() {
+        let hw = hardware
+        let currentDisplay = displayZoomFactor
+        hw.sessionQueue.async {
+            hw.basePinchDeviceZoom = hw.videoInput?.device.videoZoomFactor ?? 1.0
+            hw.basePinchDisplayZoom = currentDisplay
+        }
+    }
+
+    func updatePinchZoom(scale: CGFloat) {
+        let hw = hardware
+        hw.sessionQueue.async { [weak self] in
+            guard let device = hw.videoInput?.device else { return }
+            let minZoom = device.minAvailableVideoZoomFactor
+            let maxZoom = min(device.activeFormat.videoMaxZoomFactor, 15.0)
+            let clampedDeviceZoom = min(max(hw.basePinchDeviceZoom * scale, minZoom), maxZoom)
+            Self.applyZoom(clampedDeviceZoom, to: device)
+
+            let ratio = hw.basePinchDeviceZoom > 0 ? (clampedDeviceZoom / hw.basePinchDeviceZoom) : scale
+            let updatedDisplay = min(max(hw.basePinchDisplayZoom * ratio, 0.5), 15.0)
+            Task { @MainActor [weak self] in
+                self?.displayZoomFactor = updatedDisplay
+            }
+        }
+    }
+
+    private func reconfigureActiveDevice() {
+        let lens = selectedLens
+        let currentMacro = macroMode
         let currentExposure = exposure
         let hw = hardware
 
         hw.sessionQueue.async { [weak self] in
             guard let self, hw.isConfigured else { return }
-            guard let (targetDevice, zoomFactor) = Self.resolveDevice(for: lens, macroLock: macroLock) else {
+            guard let (targetDevice, zoomFactor) = Self.resolveDevice(
+                for: lens,
+                macroMode: currentMacro,
+                requiresPhysicalForManual: currentExposure.requiresPhysicalSensor
+            ) else {
                 Task { @MainActor [weak self] in
                     self?.errorMessage = "Lens \(lens.rawValue) (\(lens.focalLengthLabel)) unavailable on this device."
                 }
@@ -230,13 +277,32 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    func setMacroLock(_ enabled: Bool) {
-        macroLockEnabled = enabled
-        selectLens(selectedLens)
+    private nonisolated static func displayZoom(for lens: LensOption) -> CGFloat {
+        switch lens {
+        case .ultraWide: return 0.5
+        case .wide24: return 1.0
+        case .wide28: return 1.2
+        case .wide35: return 1.5
+        case .wide48: return 2.0
+        case .tele120: return 5.0
+        }
     }
 
-    private nonisolated static func resolveDevice(for lens: LensOption, macroLock: Bool) -> (AVCaptureDevice, CGFloat)? {
-        if !macroLock && lens == .wide24 {
+    private nonisolated static func resolveDevice(
+        for lens: LensOption,
+        macroMode: MacroMode,
+        requiresPhysicalForManual: Bool
+    ) -> (AVCaptureDevice, CGFloat)? {
+        // Explicit Macro On uses the ultra-wide close-focus lens
+        if macroMode == .on {
+            if let ultraWide = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) {
+                return (ultraWide, 1.0)
+            }
+        }
+
+        // Virtual multi-camera devices do NOT support custom manual exposure/ISO;
+        // only use them when macroMode == .auto AND manual sensor controls are off.
+        if macroMode == .auto && !requiresPhysicalForManual && lens == .wide24 {
             if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
                 return (triple, 2.0)
             }
@@ -271,9 +337,17 @@ final class CameraEngine: NSObject, ObservableObject {
     func updateExposure(_ newExposure: ExposureSettings) {
         var clamped = newExposure
         clamped.clampAll()
+        let wasRequiringPhysical = exposure.requiresPhysicalSensor
         exposure = clamped
-        let hw = hardware
 
+        // If manual exposure/WB/focus was just toggled while on a virtual multi-camera (Macro: Auto),
+        // switch to the physical sensor first so custom exposure/ISO never crashes.
+        if clamped.requiresPhysicalSensor != wasRequiringPhysical && macroMode == .auto {
+            reconfigureActiveDevice()
+            return
+        }
+
+        let hw = hardware
         hw.sessionQueue.async { [weak self] in
             guard let self, let device = hw.videoInput?.device else { return }
             self.applyExposureSettings(clamped, to: device)
@@ -285,20 +359,20 @@ final class CameraEngine: NSObject, ObservableObject {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
 
-            // 1. Shutter & ISO
-            if settings.isManualExposure {
+            // 1. Shutter & ISO (guarded with isExposureModeSupported to prevent NSException crashes)
+            if settings.isManualExposure && device.isExposureModeSupported(.custom) {
                 let minDuration = device.activeFormat.minExposureDuration
                 let maxDuration = device.activeFormat.maxExposureDuration
                 let requested = settings.shutterSpeed.cmTime
                 let clampedDuration = CMTimeClampToRange(requested, range: CMTimeRange(start: minDuration, end: maxDuration))
                 let clampedISO = min(max(settings.iso, device.activeFormat.minISO), device.activeFormat.maxISO)
                 device.setExposureModeCustom(duration: clampedDuration, iso: clampedISO)
-            } else if device.isExposureModeSupported(.continuousAutoExposure) {
+            } else if !settings.isManualExposure && device.isExposureModeSupported(.continuousAutoExposure) {
                 device.exposureMode = .continuousAutoExposure
             }
 
             // 2. White Balance (Kelvin 2000K-10000K + Tint -150..+150)
-            if settings.isManualWhiteBalance {
+            if settings.isManualWhiteBalance && device.isWhiteBalanceModeSupported(.locked) {
                 let tempAndTint = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
                     temperature: settings.whiteBalanceKelvin,
                     tint: settings.whiteBalanceTint
@@ -311,7 +385,7 @@ final class CameraEngine: NSObject, ObservableObject {
                     blueGain: min(max(rawGains.blueGain, 1.0), maxGain)
                 )
                 device.setWhiteBalanceModeLocked(with: clampedGains)
-            } else if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            } else if !settings.isManualWhiteBalance && device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
                 device.whiteBalanceMode = .continuousAutoWhiteBalance
             }
 
@@ -319,7 +393,7 @@ final class CameraEngine: NSObject, ObservableObject {
             if settings.isManualFocus && device.isLockingFocusWithCustomLensPositionSupported {
                 let pos = min(max(settings.focusPosition, 0.0), 1.0)
                 device.setFocusModeLocked(lensPosition: pos)
-            } else if device.isFocusModeSupported(.continuousAutoFocus) {
+            } else if !settings.isManualFocus && device.isFocusModeSupported(.continuousAutoFocus) {
                 device.focusMode = .continuousAutoFocus
             }
         } catch {
@@ -347,6 +421,16 @@ final class CameraEngine: NSObject, ObservableObject {
                 hw.session.sessionPreset = .photo
             }
             hw.session.commitConfiguration()
+        }
+    }
+
+    func setCaptureMode(_ mode: CaptureMode) {
+        guard mode != captureFormat.mode else { return }
+        switch mode {
+        case .photo:
+            selectCaptureFormat(.heif)
+        case .video:
+            selectCaptureFormat(.video4KHEVC)
         }
     }
 
@@ -395,7 +479,6 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func capturePhoto() {
         let format = captureFormat
-        let mirror = mirrorToCustomAlbum
         let hw = hardware
 
         hw.sessionQueue.async { [weak self] in
@@ -414,8 +497,7 @@ final class CameraEngine: NSObject, ObservableObject {
                             try await self?.photoLibraryService.savePhoto(
                                 primaryData: payload.primaryData,
                                 isRAW: format.isProRAW,
-                                alternateProcessedData: payload.alternateData,
-                                mirrorToAlbum: mirror
+                                alternateProcessedData: payload.alternateData
                             )
                             await MainActor.run {
                                 self?.statusMessage = "Saved \(format.rawValue) to Photos"
@@ -572,9 +654,8 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
                 return
             }
 
-            let mirror = self.mirrorToCustomAlbum
             do {
-                try await self.photoLibraryService.saveVideo(at: outputFileURL, mirrorToAlbum: mirror)
+                try await self.photoLibraryService.saveVideo(at: outputFileURL)
                 self.statusMessage = "Saved \(self.captureFormat.rawValue) to Photos"
             } catch {
                 self.errorMessage = error.localizedDescription

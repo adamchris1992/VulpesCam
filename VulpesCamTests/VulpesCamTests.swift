@@ -73,4 +73,22 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(CaptureFormat.video4KHEVC.videoCodec, .hevc)
         XCTAssertEqual(CaptureFormat.video4KProRes.videoCodec, .proRes422)
     }
+
+    func testMacroModeAndPhysicalSensorRequirement() {
+        XCTAssertEqual(MacroMode.allCases, [.auto, .on, .off])
+
+        var exposure = ExposureSettings()
+        XCTAssertFalse(exposure.requiresPhysicalSensor)
+
+        exposure.isManualExposure = true
+        XCTAssertTrue(exposure.requiresPhysicalSensor)
+
+        exposure.isManualExposure = false
+        exposure.isManualWhiteBalance = true
+        XCTAssertTrue(exposure.requiresPhysicalSensor)
+
+        exposure.isManualWhiteBalance = false
+        exposure.isManualFocus = true
+        XCTAssertTrue(exposure.requiresPhysicalSensor)
+    }
 }

@@ -1,6 +1,18 @@
 import AVFoundation
 import Foundation
 
+/// Macro behavior mode:
+/// - `auto`: Allows iOS automatic macro switching on virtual multi-camera when in auto-exposure.
+/// - `on`: Explicitly engages the ultra-wide macro lens for close-up shooting.
+/// - `off`: Macro Lock — pins the selected physical lens so iOS never auto-switches to ultra-wide.
+public enum MacroMode: String, CaseIterable, Identifiable, Sendable, Codable {
+    case auto = "Auto"
+    case on = "On"
+    case off = "Off"
+
+    public var id: String { rawValue }
+}
+
 /// Explicit physical lens & focal-length presets for VulpesCam.
 /// Maps user-facing zoom/focal labels to physical `AVCaptureDevice.DeviceType`
 /// and sensor crop zoom factors without relying on virtual auto-switching.

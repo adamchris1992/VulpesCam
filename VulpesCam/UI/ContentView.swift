@@ -1,16 +1,31 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @ObservedObject var engine: CameraEngine
     @State private var showManualPanel = false
+    @State private var isPinching = false
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Live Metal Viewfinder
+            // Live Metal Viewfinder with Pinch-to-Zoom
             MetalViewfinderView(renderer: engine.viewfinderRenderer)
                 .ignoresSafeArea()
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            if !isPinching {
+                                isPinching = true
+                                engine.beginPinchZoom()
+                            }
+                            engine.updatePinchZoom(scale: value)
+                        }
+                        .onEnded { _ in
+                            isPinching = false
+                        }
+                )
 
             VStack(spacing: 10) {
                 // Top HUD
@@ -50,21 +65,19 @@ struct ContentView: View {
                     )
                 }
 
-                // Lens & Macro Lock Selector
+                // Collapsible Zoom & Macro Selector
                 LensSelectorBar(
                     selectedLens: engine.selectedLens,
-                    macroLockEnabled: engine.macroLockEnabled,
+                    displayZoomFactor: engine.displayZoomFactor,
+                    macroMode: engine.macroMode,
                     onSelectLens: { engine.selectLens($0) },
-                    onToggleMacroLock: { engine.setMacroLock($0) }
+                    onSelectMacroMode: { engine.setMacroMode($0) }
                 )
 
-                // Format Selector
+                // Bigger PHOTO / VIDEO Toggle
                 CaptureFormatBar(
-                    selectedFormat: engine.captureFormat,
-                    supportsProRAW: engine.supportsProRAW,
-                    supports48MP: engine.supports48MP,
-                    supportsProRes: engine.supportsProRes,
-                    onSelectFormat: { engine.selectCaptureFormat($0) }
+                    selectedMode: engine.captureFormat.mode,
+                    onSelectMode: { engine.setCaptureMode($0) }
                 )
 
                 // Bottom Action Bar
@@ -77,42 +90,54 @@ struct ContentView: View {
 
     private var topHUD: some View {
         HStack {
-            // Cold-Start Latency Indicator
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(engine.isSessionRunning ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                if let ms = engine.coldStartDurationMs {
-                    Text(String(format: "%.0fms", ms))
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(ms < 300 ? .green : .yellow)
-                } else {
-                    Text("STARTING")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.black.opacity(0.6))
-            .clipShape(Capsule())
-
             Spacer()
 
-            // Direct Photos + Custom Album Mirror Toggle
-            Button {
-                engine.mirrorToCustomAlbum.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: engine.mirrorToCustomAlbum ? "rectangle.stack.badge.plus" : "photo")
-                        .font(.system(size: 12))
-                    Text(engine.mirrorToCustomAlbum ? "ALBUM: ON" : "ALBUM: OFF")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+            // Image / Video Format Menu
+            Menu {
+                Section("Photo Format") {
+                    ForEach(CaptureFormat.photoFormats) { format in
+                        Button {
+                            engine.selectCaptureFormat(format)
+                        } label: {
+                            HStack {
+                                Text(format.rawValue)
+                                if engine.captureFormat == format {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        .disabled(!isFormatAvailable(format))
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(engine.mirrorToCustomAlbum ? Color.orange.opacity(0.9) : Color.black.opacity(0.6))
-                .foregroundColor(engine.mirrorToCustomAlbum ? .black : .white)
+
+                Section("Video Format") {
+                    ForEach(CaptureFormat.videoFormats) { format in
+                        Button {
+                            engine.selectCaptureFormat(format)
+                        } label: {
+                            HStack {
+                                Text(format.rawValue)
+                                if engine.captureFormat == format {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        .disabled(!isFormatAvailable(format))
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "camera.aperture")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(engine.captureFormat.rawValue)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.black.opacity(0.65))
+                .foregroundColor(.white)
                 .clipShape(Capsule())
             }
         }
@@ -120,7 +145,7 @@ struct ContentView: View {
     }
 
     private var bottomControls: some View {
-        HStack(spacing: 36) {
+        HStack(spacing: 42) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     showManualPanel.toggle()
@@ -128,7 +153,7 @@ struct ContentView: View {
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 20))
+                        .font(.system(size: 22))
                     Text("MANUAL")
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                 }
@@ -166,17 +191,38 @@ struct ContentView: View {
                 }
             }
 
-            // Active Exposure Summary
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(engine.exposure.isManualExposure ? engine.exposure.shutterSpeed.displayString : "AUTO")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(engine.exposure.isManualExposure ? .orange : .white)
-                Text(engine.exposure.isManualExposure ? "ISO \(Int(engine.exposure.iso))" : "AE")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.75))
+            // Open Apple Photo Gallery
+            Button {
+                openPhotoGallery()
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 22))
+                    Text("PHOTOS")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                }
+                .foregroundColor(.white)
+                .frame(width: 60)
             }
-            .frame(width: 60, alignment: .trailing)
         }
         .padding(.top, 4)
+    }
+
+    private func isFormatAvailable(_ format: CaptureFormat) -> Bool {
+        switch format {
+        case .heif, .jpeg, .video4KHEVC:
+            return true
+        case .proRAW12:
+            return engine.supportsProRAW
+        case .proRAW48:
+            return engine.supportsProRAW && engine.supports48MP
+        case .video4KProRes:
+            return engine.supportsProRes
+        }
+    }
+
+    private func openPhotoGallery() {
+        guard let url = URL(string: "photos-redirect://") else { return }
+        UIApplication.shared.open(url)
     }
 }
