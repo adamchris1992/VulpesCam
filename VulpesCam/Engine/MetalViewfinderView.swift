@@ -5,7 +5,7 @@ import SwiftUI
 /// Thread-safe, low-latency Metal renderer for live `CVPixelBuffer` camera frames.
 /// Uses `MTKView` + `CIContext(mtlDevice:)` with explicit frame-driven drawing
 /// (`isPaused = true`, `enableSetNeedsDisplay = false`) to minimize cold-start latency.
-final class MetalViewfinderRenderer: NSObject, MTKViewDelegate {
+final class MetalViewfinderRenderer: NSObject, MTKViewDelegate, @unchecked Sendable {
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let ciContext: CIContext
@@ -35,6 +35,7 @@ final class MetalViewfinderRenderer: NSObject, MTKViewDelegate {
         super.init()
     }
 
+    @MainActor
     func attach(to view: MTKView) {
         view.device = device
         view.delegate = self
@@ -53,7 +54,7 @@ final class MetalViewfinderRenderer: NSObject, MTKViewDelegate {
         latestPixelBuffer = pixelBuffer
         frameLock.unlock()
 
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             self?.mtkView?.draw()
         }
     }

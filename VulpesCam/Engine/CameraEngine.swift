@@ -36,19 +36,19 @@ final class CameraEngine: NSObject, ObservableObject {
 
     // MARK: - AVFoundation Pipeline
 
-    private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.vulpescam.session", qos: .userInitiated)
-    private let videoOutputQueue = DispatchQueue(label: "com.vulpescam.videoOutput", qos: .userInteractive)
+    private nonisolated let session = AVCaptureSession()
+    private nonisolated let sessionQueue = DispatchQueue(label: "com.vulpescam.session", qos: .userInitiated)
+    private nonisolated let videoOutputQueue = DispatchQueue(label: "com.vulpescam.videoOutput", qos: .userInteractive)
 
-    private var videoInput: AVCaptureDeviceInput?
-    private var audioInput: AVCaptureDeviceInput?
-    private let videoDataOutput = AVCaptureVideoDataOutput()
-    private let photoOutput = AVCapturePhotoOutput()
-    private let movieOutput = AVCaptureMovieFileOutput()
+    private nonisolated(unsafe) var videoInput: AVCaptureDeviceInput?
+    private nonisolated(unsafe) var audioInput: AVCaptureDeviceInput?
+    private nonisolated let videoDataOutput = AVCaptureVideoDataOutput()
+    private nonisolated let photoOutput = AVCapturePhotoOutput()
+    private nonisolated let movieOutput = AVCaptureMovieFileOutput()
 
     private let photoLibraryService = PhotoLibraryService()
     private var startTimestamp: CFAbsoluteTime = 0
-    private var isConfigured = false
+    private nonisolated(unsafe) var isConfigured = false
     private var bulbTimer: Timer?
     private var bulbStartTimestamp: CFAbsoluteTime = 0
     private var activePhotoDelegates: [Int64: PhotoCaptureCoordinator] = [:]
@@ -158,14 +158,14 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private func configurePreviewConnection() {
+    private nonisolated func configurePreviewConnection() {
         guard let connection = videoDataOutput.connection(with: .video) else { return }
         if connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
     }
 
-    private func refreshCapabilities() {
+    private nonisolated func refreshCapabilities() {
         let proRAW = photoOutput.isAppleProRAWSupported
         let max48MP: Bool = {
             guard let device = videoInput?.device else { return false }
@@ -173,10 +173,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 Int64($0.width) * Int64($0.height) >= 40_000_000
             }
         }()
-        let proRes: Bool = {
-            guard let connection = movieOutput.connection(with: .video) else { return false }
-            return movieOutput.availableVideoCodecTypes(for: .mov).contains(.proRes422) || !connection.isEnabled ? movieOutput.availableVideoCodecTypes(for: .mov).contains(.proRes422) : false
-        }()
+        let proRes = movieOutput.availableVideoCodecTypes.contains(.proRes422)
 
         Task { @MainActor [weak self] in
             self?.supportsProRAW = proRAW
@@ -228,7 +225,7 @@ final class CameraEngine: NSObject, ObservableObject {
         selectLens(selectedLens)
     }
 
-    private func resolveDevice(for lens: LensOption, macroLock: Bool) -> (AVCaptureDevice, CGFloat)? {
+    private nonisolated func resolveDevice(for lens: LensOption, macroLock: Bool) -> (AVCaptureDevice, CGFloat)? {
         if !macroLock && lens == .wide24 {
             if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
                 return (triple, 2.0) // 1x on triple virtual camera
@@ -249,7 +246,7 @@ final class CameraEngine: NSObject, ObservableObject {
         return nil
     }
 
-    private func applyZoom(_ zoomFactor: CGFloat, to device: AVCaptureDevice) {
+    private nonisolated func applyZoom(_ zoomFactor: CGFloat, to device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
             let maxZoom = min(device.activeFormat.videoMaxZoomFactor, 15.0)
@@ -273,7 +270,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private func applyExposureSettings(_ settings: ExposureSettings, to device: AVCaptureDevice) {
+    private nonisolated func applyExposureSettings(_ settings: ExposureSettings, to device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
@@ -292,7 +289,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
             // 2. White Balance (Kelvin 2000K-10000K + Tint -150..+150)
             if settings.isManualWhiteBalance {
-                let tempAndTint = AVCaptureDevice.TemperatureAndTintValues(
+                let tempAndTint = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
                     temperature: settings.whiteBalanceKelvin,
                     tint: settings.whiteBalanceTint
                 )
@@ -430,7 +427,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private func buildPhotoSettings(for format: CaptureFormat) -> AVCapturePhotoSettings {
+    private nonisolated func buildPhotoSettings(for format: CaptureFormat) -> AVCapturePhotoSettings {
         if format.isProRAW,
            photoOutput.isAppleProRAWSupported,
            let rawFormat = photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
@@ -457,7 +454,7 @@ final class CameraEngine: NSObject, ObservableObject {
         return settings
     }
 
-    private func configurePhotoDimensions(on settings: AVCapturePhotoSettings, targetMP: Int?) {
+    private nonisolated func configurePhotoDimensions(on settings: AVCapturePhotoSettings, targetMP: Int?) {
         guard let device = videoInput?.device else { return }
         let supported = device.activeFormat.supportedMaxPhotoDimensions
         guard !supported.isEmpty else { return }
@@ -492,7 +489,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
             if let connection = self.movieOutput.connection(with: .video) {
                 let desiredCodec = format.videoCodec ?? .hevc
-                let availableCodecs = self.movieOutput.availableVideoCodecTypes(for: .mov)
+                let availableCodecs = self.movieOutput.availableVideoCodecTypes
                 let chosenCodec = availableCodecs.contains(desiredCodec) ? desiredCodec : .hevc
                 self.movieOutput.setOutputSettings([AVVideoCodecKey: chosenCodec], for: connection)
                 if connection.isVideoRotationAngleSupported(90) {
@@ -512,7 +509,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private func attachAudioInputIfPossible() {
+    private nonisolated func attachAudioInputIfPossible() {
         guard audioInput == nil,
               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
               let mic = AVCaptureDevice.default(for: .audio),
@@ -572,7 +569,7 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
 
 // MARK: - PhotoCaptureCoordinator
 
-private final class PhotoCaptureCoordinator: NSObject, AVCapturePhotoCaptureDelegate {
+private final class PhotoCaptureCoordinator: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
     struct Payload {
         let primaryData: Data
         let alternateData: Data?
