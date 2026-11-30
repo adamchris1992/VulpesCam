@@ -201,12 +201,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func setMacroMode(_ mode: MacroMode) {
         macroMode = mode
-        if mode == .on {
-            selectedLens = .ultraWide
-            displayZoomFactor = 0.5
-        } else {
-            displayZoomFactor = Self.displayZoom(for: selectedLens)
-        }
+        displayZoomFactor = Self.displayZoom(for: selectedLens)
         reconfigureActiveDevice()
     }
 
@@ -293,21 +288,23 @@ final class CameraEngine: NSObject, ObservableObject {
         macroMode: MacroMode,
         requiresPhysicalForManual: Bool
     ) -> (AVCaptureDevice, CGFloat)? {
-        // Explicit Macro On uses the ultra-wide close-focus lens
+        // Explicit Macro On: lock onto the ultra-wide close-focus lens without lens hopping,
+        // cropping into the sensor to preserve the user's selected framing (e.g. 2.0x at 1x/24mm).
         if macroMode == .on {
             if let ultraWide = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) {
-                return (ultraWide, 1.0)
+                let cropZoom: CGFloat = lens == .ultraWide ? 1.0 : (2.0 * lens.wideFallbackZoomFactor)
+                return (ultraWide, cropZoom)
             }
         }
 
         // Virtual multi-camera devices do NOT support custom manual exposure/ISO;
         // only use them when macroMode == .auto AND manual sensor controls are off.
-        if macroMode == .auto && !requiresPhysicalForManual && lens == .wide24 {
+        if macroMode == .auto && !requiresPhysicalForManual && lens != .ultraWide {
             if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
-                return (triple, 2.0)
+                return (triple, 2.0 * lens.wideFallbackZoomFactor)
             }
             if let dualWide = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) {
-                return (dualWide, 2.0)
+                return (dualWide, 2.0 * lens.wideFallbackZoomFactor)
             }
         }
 
