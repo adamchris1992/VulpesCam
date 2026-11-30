@@ -32,7 +32,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     // MARK: - Metal Viewfinder
 
-    private(set) var viewfinderRenderer: MetalViewfinderRenderer?
+    private(set) nonisolated(unsafe) var viewfinderRenderer: MetalViewfinderRenderer?
 
     // MARK: - AVFoundation Pipeline
 
@@ -389,11 +389,12 @@ final class CameraEngine: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             let settings = self.buildPhotoSettings(for: format)
+            let settingsID = settings.uniqueID
             let coordinator = PhotoCaptureCoordinator(
                 isRAW: format.isProRAW,
                 onComplete: { [weak self] result in
                     Task { @MainActor [weak self] in
-                        self?.activePhotoDelegates.removeValue(forKey: settings.uniqueID)
+                        self?.activePhotoDelegates.removeValue(forKey: settingsID)
                     }
                     switch result {
                     case .success(let payload):
@@ -421,7 +422,7 @@ final class CameraEngine: NSObject, ObservableObject {
             )
 
             Task { @MainActor [weak self] in
-                self?.activePhotoDelegates[settings.uniqueID] = coordinator
+                self?.activePhotoDelegates[settingsID] = coordinator
             }
             self.photoOutput.capturePhoto(with: settings, delegate: coordinator)
         }
@@ -533,9 +534,7 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        Task { @MainActor [weak self] in
-            self?.viewfinderRenderer?.updateFrame(pixelBuffer)
-        }
+        viewfinderRenderer?.updateFrame(pixelBuffer)
     }
 }
 
