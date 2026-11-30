@@ -4,6 +4,21 @@ import Foundation
 import Photos
 import UIKit
 
+/// Thread-safe container for AVFoundation objects accessed exclusively on `sessionQueue`.
+private final class CaptureSessionHolder: @unchecked Sendable {
+    let session = AVCaptureSession()
+    let sessionQueue = DispatchQueue(label: "com.vulpescam.session", qos: .userInitiated)
+    let videoOutputQueue = DispatchQueue(label: "com.vulpescam.videoOutput", qos: .userInteractive)
+
+    var videoInput: AVCaptureDeviceInput?
+    var audioInput: AVCaptureDeviceInput?
+    let videoDataOutput = AVCaptureVideoDataOutput()
+    let photoOutput = AVCapturePhotoOutput()
+    let movieOutput = AVCaptureMovieFileOutput()
+    var viewfinderRenderer: MetalViewfinderRenderer?
+    var isConfigured = false
+}
+
 /// Core AVFoundation sensor engine for VulpesCam.
 /// Implements preview-first Deferred Start (<300ms cold-start target),
 /// explicit physical lens switching with Macro Lock, full manual exposure/WB/focus,
@@ -32,30 +47,22 @@ final class CameraEngine: NSObject, ObservableObject {
 
     // MARK: - Metal Viewfinder
 
-    private(set) nonisolated(unsafe) var viewfinderRenderer: MetalViewfinderRenderer?
+    var viewfinderRenderer: MetalViewfinderRenderer? {
+        hardware.viewfinderRenderer
+    }
 
     // MARK: - AVFoundation Pipeline
 
-    private nonisolated(unsafe) let session = AVCaptureSession()
-    private nonisolated let sessionQueue = DispatchQueue(label: "com.vulpescam.session", qos: .userInitiated)
-    private nonisolated let videoOutputQueue = DispatchQueue(label: "com.vulpescam.videoOutput", qos: .userInteractive)
-
-    private nonisolated(unsafe) var videoInput: AVCaptureDeviceInput?
-    private nonisolated(unsafe) var audioInput: AVCaptureDeviceInput?
-    private nonisolated(unsafe) let videoDataOutput = AVCaptureVideoDataOutput()
-    private nonisolated(unsafe) let photoOutput = AVCapturePhotoOutput()
-    private nonisolated(unsafe) let movieOutput = AVCaptureMovieFileOutput()
-
+    private let hardware = CaptureSessionHolder()
     private let photoLibraryService = PhotoLibraryService()
     private var startTimestamp: CFAbsoluteTime = 0
-    private nonisolated(unsafe) var isConfigured = false
     private var bulbTimer: Timer?
     private var bulbStartTimestamp: CFAbsoluteTime = 0
     private var activePhotoDelegates: [Int64: PhotoCaptureCoordinator] = [:]
 
     override init() {
         super.init()
-        self.viewfinderRenderer = MetalViewfinderRenderer { [weak self] in
+        hardware.viewfinderRenderer = MetalViewfinderRenderer { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.coldStartDurationMs == nil, self.startTimestamp > 0 else { return }
                 self.coldStartDurationMs = (CFAbsoluteTimeGetCurrent() - self.startTimestamp) * 1000.0
@@ -85,10 +92,10 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     func stop() {
-        sessionQueue.async { [weak self] in
-            guard let self else { return }
-            if self.session.isRunning {
-                self.session.stopRunning()
+        let hw = hardware
+        hw.sessionQueue.async {
+            if hw.session.isRunning {
+                hw.session.stopRunning()
             }
             Task { @MainActor [weak self] in
                 self?.isSessionRunning = false
@@ -100,80 +107,82 @@ final class CameraEngine: NSObject, ObservableObject {
         let initialLens = selectedLens
         let initialMacroLock = macroLockEnabled
         let initialFormat = captureFormat
+        let hw = hardware
 
-        sessionQueue.async { [weak self] in
+        hw.sessionQueue.async { [weak self] in
             guard let self else { return }
 
-            if !self.isConfigured {
-                self.session.beginConfiguration()
-                self.session.sessionPreset = initialFormat.isVideo ? .hd4K3840x2160 : .photo
+            if !hw.isConfigured {
+                hw.session.beginConfiguration()
+                hw.session.sessionPreset = initialFormat.isVideo ? .hd4K3840x2160 : .photo
 
                 // 1. Primary video input + preview-critical VideoDataOutput (Deferred Start = false)
-                if let (device, zoom) = self.resolveDevice(for: initialLens, macroLock: initialMacroLock),
+                if let (device, zoom) = Self.resolveDevice(for: initialLens, macroLock: initialMacroLock),
                    let input = try? AVCaptureDeviceInput(device: device),
-                   self.session.canAddInput(input) {
-                    self.session.addInput(input)
-                    self.videoInput = input
-                    self.applyZoom(zoom, to: device)
+                   hw.session.canAddInput(input) {
+                    hw.session.addInput(input)
+                    hw.videoInput = input
+                    Self.applyZoom(zoom, to: device)
                 }
 
-                self.videoDataOutput.videoSettings = [
+                hw.videoDataOutput.videoSettings = [
                     kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
                 ]
-                self.videoDataOutput.alwaysDiscardsLateVideoFrames = true
-                self.videoDataOutput.setSampleBufferDelegate(self, queue: self.videoOutputQueue)
-                if self.session.canAddOutput(self.videoDataOutput) {
-                    self.session.addOutput(self.videoDataOutput)
-                    DeferredStartHelper.configureDeferredStart(on: self.videoDataOutput, enabled: false)
-                    self.configurePreviewConnection()
+                hw.videoDataOutput.alwaysDiscardsLateVideoFrames = true
+                hw.videoDataOutput.setSampleBufferDelegate(self, queue: hw.videoOutputQueue)
+                if hw.session.canAddOutput(hw.videoDataOutput) {
+                    hw.session.addOutput(hw.videoDataOutput)
+                    DeferredStartHelper.configureDeferredStart(on: hw.videoDataOutput, enabled: false)
+                    Self.configurePreviewConnection(on: hw.videoDataOutput)
                 }
 
                 // 2. Secondary outputs with Deferred Start = true for <300ms cold start
-                if self.session.canAddOutput(self.photoOutput) {
-                    self.session.addOutput(self.photoOutput)
-                    DeferredStartHelper.configureDeferredStart(on: self.photoOutput, enabled: true)
-                    if self.photoOutput.isAppleProRAWSupported {
-                        self.photoOutput.isAppleProRAWEnabled = true
+                if hw.session.canAddOutput(hw.photoOutput) {
+                    hw.session.addOutput(hw.photoOutput)
+                    DeferredStartHelper.configureDeferredStart(on: hw.photoOutput, enabled: true)
+                    if hw.photoOutput.isAppleProRAWSupported {
+                        hw.photoOutput.isAppleProRAWEnabled = true
                     }
                 }
 
-                if self.session.canAddOutput(self.movieOutput) {
-                    self.session.addOutput(self.movieOutput)
-                    DeferredStartHelper.configureDeferredStart(on: self.movieOutput, enabled: true)
+                if hw.session.canAddOutput(hw.movieOutput) {
+                    hw.session.addOutput(hw.movieOutput)
+                    DeferredStartHelper.configureDeferredStart(on: hw.movieOutput, enabled: true)
                 }
 
-                self.session.commitConfiguration()
-                self.isConfigured = true
-                self.refreshCapabilities()
+                hw.session.commitConfiguration()
+                hw.isConfigured = true
+                self.refreshCapabilities(from: hw)
             }
 
-            if !self.session.isRunning {
-                self.session.startRunning()
-                DeferredStartHelper.runDeferredStartIfNeeded(on: self.session)
+            if !hw.session.isRunning {
+                hw.session.startRunning()
+                DeferredStartHelper.runDeferredStartIfNeeded(on: hw.session)
             }
 
+            let running = hw.session.isRunning
             Task { @MainActor [weak self] in
-                self?.isSessionRunning = self?.session.isRunning ?? false
+                self?.isSessionRunning = running
             }
         }
     }
 
-    private nonisolated func configurePreviewConnection() {
+    private nonisolated static func configurePreviewConnection(on videoDataOutput: AVCaptureVideoDataOutput) {
         guard let connection = videoDataOutput.connection(with: .video) else { return }
         if connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
     }
 
-    private nonisolated func refreshCapabilities() {
-        let proRAW = photoOutput.isAppleProRAWSupported
+    private nonisolated func refreshCapabilities(from hw: CaptureSessionHolder) {
+        let proRAW = hw.photoOutput.isAppleProRAWSupported
         let max48MP: Bool = {
-            guard let device = videoInput?.device else { return false }
+            guard let device = hw.videoInput?.device else { return false }
             return device.activeFormat.supportedMaxPhotoDimensions.contains {
                 Int64($0.width) * Int64($0.height) >= 40_000_000
             }
         }()
-        let proRes = movieOutput.availableVideoCodecTypes.contains(.proRes422)
+        let proRes = hw.movieOutput.availableVideoCodecTypes.contains(.proRes422)
 
         Task { @MainActor [weak self] in
             self?.supportsProRAW = proRAW
@@ -188,35 +197,36 @@ final class CameraEngine: NSObject, ObservableObject {
         selectedLens = lens
         let macroLock = macroLockEnabled
         let currentExposure = exposure
+        let hw = hardware
 
-        sessionQueue.async { [weak self] in
-            guard let self, self.isConfigured else { return }
-            guard let (targetDevice, zoomFactor) = self.resolveDevice(for: lens, macroLock: macroLock) else {
+        hw.sessionQueue.async { [weak self] in
+            guard let self, hw.isConfigured else { return }
+            guard let (targetDevice, zoomFactor) = Self.resolveDevice(for: lens, macroLock: macroLock) else {
                 Task { @MainActor [weak self] in
                     self?.errorMessage = "Lens \(lens.rawValue) (\(lens.focalLengthLabel)) unavailable on this device."
                 }
                 return
             }
 
-            if self.videoInput?.device.uniqueID != targetDevice.uniqueID {
-                self.session.beginConfiguration()
-                if let existing = self.videoInput {
-                    self.session.removeInput(existing)
+            if hw.videoInput?.device.uniqueID != targetDevice.uniqueID {
+                hw.session.beginConfiguration()
+                if let existing = hw.videoInput {
+                    hw.session.removeInput(existing)
                 }
                 if let newInput = try? AVCaptureDeviceInput(device: targetDevice),
-                   self.session.canAddInput(newInput) {
-                    self.session.addInput(newInput)
-                    self.videoInput = newInput
-                } else if let previous = self.videoInput, self.session.canAddInput(previous) {
-                    self.session.addInput(previous)
+                   hw.session.canAddInput(newInput) {
+                    hw.session.addInput(newInput)
+                    hw.videoInput = newInput
+                } else if let previous = hw.videoInput, hw.session.canAddInput(previous) {
+                    hw.session.addInput(previous)
                 }
-                self.configurePreviewConnection()
-                self.session.commitConfiguration()
+                Self.configurePreviewConnection(on: hw.videoDataOutput)
+                hw.session.commitConfiguration()
             }
 
-            self.applyZoom(zoomFactor, to: targetDevice)
+            Self.applyZoom(zoomFactor, to: targetDevice)
             self.applyExposureSettings(currentExposure, to: targetDevice)
-            self.refreshCapabilities()
+            self.refreshCapabilities(from: hw)
         }
     }
 
@@ -225,10 +235,10 @@ final class CameraEngine: NSObject, ObservableObject {
         selectLens(selectedLens)
     }
 
-    private nonisolated func resolveDevice(for lens: LensOption, macroLock: Bool) -> (AVCaptureDevice, CGFloat)? {
+    private nonisolated static func resolveDevice(for lens: LensOption, macroLock: Bool) -> (AVCaptureDevice, CGFloat)? {
         if !macroLock && lens == .wide24 {
             if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
-                return (triple, 2.0) // 1x on triple virtual camera
+                return (triple, 2.0)
             }
             if let dualWide = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) {
                 return (dualWide, 2.0)
@@ -239,14 +249,13 @@ final class CameraEngine: NSObject, ObservableObject {
             return (physical, lens.deviceZoomFactor)
         }
 
-        // Graceful fallback to main wide camera if device lacks ultra-wide or 5x telephoto
         if let wide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) {
             return (wide, lens.wideFallbackZoomFactor)
         }
         return nil
     }
 
-    private nonisolated func applyZoom(_ zoomFactor: CGFloat, to device: AVCaptureDevice) {
+    private nonisolated static func applyZoom(_ zoomFactor: CGFloat, to device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
             let maxZoom = min(device.activeFormat.videoMaxZoomFactor, 15.0)
@@ -263,9 +272,10 @@ final class CameraEngine: NSObject, ObservableObject {
         var clamped = newExposure
         clamped.clampAll()
         exposure = clamped
+        let hw = hardware
 
-        sessionQueue.async { [weak self] in
-            guard let self, let device = self.videoInput?.device else { return }
+        hw.sessionQueue.async { [weak self] in
+            guard let self, let device = hw.videoInput?.device else { return }
             self.applyExposureSettings(clamped, to: device)
         }
     }
@@ -326,16 +336,17 @@ final class CameraEngine: NSObject, ObservableObject {
         captureFormat = format
 
         guard format.mode != previousMode else { return }
+        let hw = hardware
 
-        sessionQueue.async { [weak self] in
-            guard let self, self.isConfigured else { return }
-            self.session.beginConfiguration()
-            if format.isVideo && self.session.canSetSessionPreset(.hd4K3840x2160) {
-                self.session.sessionPreset = .hd4K3840x2160
-            } else if self.session.canSetSessionPreset(.photo) {
-                self.session.sessionPreset = .photo
+        hw.sessionQueue.async {
+            guard hw.isConfigured else { return }
+            hw.session.beginConfiguration()
+            if format.isVideo && hw.session.canSetSessionPreset(.hd4K3840x2160) {
+                hw.session.sessionPreset = .hd4K3840x2160
+            } else if hw.session.canSetSessionPreset(.photo) {
+                hw.session.sessionPreset = .photo
             }
-            self.session.commitConfiguration()
+            hw.session.commitConfiguration()
         }
     }
 
@@ -385,10 +396,11 @@ final class CameraEngine: NSObject, ObservableObject {
     func capturePhoto() {
         let format = captureFormat
         let mirror = mirrorToCustomAlbum
+        let hw = hardware
 
-        sessionQueue.async { [weak self] in
+        hw.sessionQueue.async { [weak self] in
             guard let self else { return }
-            let settings = self.buildPhotoSettings(for: format)
+            let settings = Self.buildPhotoSettings(for: format, hw: hw)
             let settingsID = settings.uniqueID
             let coordinator = PhotoCaptureCoordinator(
                 isRAW: format.isProRAW,
@@ -424,22 +436,22 @@ final class CameraEngine: NSObject, ObservableObject {
             Task { @MainActor [weak self] in
                 self?.activePhotoDelegates[settingsID] = coordinator
             }
-            self.photoOutput.capturePhoto(with: settings, delegate: coordinator)
+            hw.photoOutput.capturePhoto(with: settings, delegate: coordinator)
         }
     }
 
-    private nonisolated func buildPhotoSettings(for format: CaptureFormat) -> AVCapturePhotoSettings {
+    private nonisolated static func buildPhotoSettings(for format: CaptureFormat, hw: CaptureSessionHolder) -> AVCapturePhotoSettings {
         if format.isProRAW,
-           photoOutput.isAppleProRAWSupported,
-           let rawFormat = photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+           hw.photoOutput.isAppleProRAWSupported,
+           let rawFormat = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
                AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
            }) {
-            let processedCodec: AVVideoCodecType = photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
+            let processedCodec: AVVideoCodecType = hw.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
             let settings = AVCapturePhotoSettings(
                 rawPixelFormatType: rawFormat,
                 processedFormat: [AVVideoCodecKey: processedCodec]
             )
-            configurePhotoDimensions(on: settings, targetMP: format.targetPhotoMegapixels)
+            configurePhotoDimensions(on: settings, targetMP: format.targetPhotoMegapixels, hw: hw)
             return settings
         }
 
@@ -447,16 +459,20 @@ final class CameraEngine: NSObject, ObservableObject {
         if format == .jpeg {
             codec = .jpeg
         } else {
-            codec = photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
+            codec = hw.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
         }
 
         let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
-        configurePhotoDimensions(on: settings, targetMP: nil)
+        configurePhotoDimensions(on: settings, targetMP: nil, hw: hw)
         return settings
     }
 
-    private nonisolated func configurePhotoDimensions(on settings: AVCapturePhotoSettings, targetMP: Int?) {
-        guard let device = videoInput?.device else { return }
+    private nonisolated static func configurePhotoDimensions(
+        on settings: AVCapturePhotoSettings,
+        targetMP: Int?,
+        hw: CaptureSessionHolder
+    ) {
+        guard let device = hw.videoInput?.device else { return }
         let supported = device.activeFormat.supportedMaxPhotoDimensions
         guard !supported.isEmpty else { return }
 
@@ -469,30 +485,31 @@ final class CameraEngine: NSObject, ObservableObject {
         }) {
             settings.maxPhotoDimensions = dim12
         } else {
-            settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
+            settings.maxPhotoDimensions = hw.photoOutput.maxPhotoDimensions
         }
     }
 
     // MARK: - 4K HEVC / ProRes Video Recording
 
     func toggleVideoRecording() {
+        let hw = hardware
         if isRecordingVideo {
-            sessionQueue.async { [weak self] in
-                self?.movieOutput.stopRecording()
+            hw.sessionQueue.async {
+                hw.movieOutput.stopRecording()
             }
             return
         }
 
         let format = captureFormat
-        sessionQueue.async { [weak self] in
+        hw.sessionQueue.async { [weak self] in
             guard let self else { return }
-            self.attachAudioInputIfPossible()
+            Self.attachAudioInputIfPossible(to: hw)
 
-            if let connection = self.movieOutput.connection(with: .video) {
+            if let connection = hw.movieOutput.connection(with: .video) {
                 let desiredCodec = format.videoCodec ?? .hevc
-                let availableCodecs = self.movieOutput.availableVideoCodecTypes
+                let availableCodecs = hw.movieOutput.availableVideoCodecTypes
                 let chosenCodec = availableCodecs.contains(desiredCodec) ? desiredCodec : .hevc
-                self.movieOutput.setOutputSettings([AVVideoCodecKey: chosenCodec], for: connection)
+                hw.movieOutput.setOutputSettings([AVVideoCodecKey: chosenCodec], for: connection)
                 if connection.isVideoRotationAngleSupported(90) {
                     connection.videoRotationAngle = 90
                 }
@@ -502,7 +519,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 .appendingPathComponent("VulpesCam-\(UUID().uuidString)")
                 .appendingPathExtension("mov")
 
-            self.movieOutput.startRecording(to: tempURL, recordingDelegate: self)
+            hw.movieOutput.startRecording(to: tempURL, recordingDelegate: self)
             Task { @MainActor [weak self] in
                 self?.isRecordingVideo = true
                 self?.statusMessage = "Recording \(format.rawValue)..."
@@ -510,18 +527,18 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private nonisolated func attachAudioInputIfPossible() {
-        guard audioInput == nil,
+    private nonisolated static func attachAudioInputIfPossible(to hw: CaptureSessionHolder) {
+        guard hw.audioInput == nil,
               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
               let mic = AVCaptureDevice.default(for: .audio),
               let input = try? AVCaptureDeviceInput(device: mic),
-              session.canAddInput(input) else {
+              hw.session.canAddInput(input) else {
             return
         }
-        session.beginConfiguration()
-        session.addInput(input)
-        audioInput = input
-        session.commitConfiguration()
+        hw.session.beginConfiguration()
+        hw.session.addInput(input)
+        hw.audioInput = input
+        hw.session.commitConfiguration()
     }
 }
 
@@ -534,7 +551,7 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        viewfinderRenderer?.updateFrame(pixelBuffer)
+        hardware.viewfinderRenderer?.updateFrame(pixelBuffer)
     }
 }
 
