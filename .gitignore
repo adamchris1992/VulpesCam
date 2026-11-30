@@ -1,0 +1,13 @@
+# Xcode / Swift
+.DS_Store
+*.xcuserstate
+xcuserdata/
+DerivedData/
+build/
+.build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Local conversation log (kept local, or remove from gitignore if you want it tracked)
+conversation_history.txt

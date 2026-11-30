@@ -1,0 +1,76 @@
+import AVFoundation
+import XCTest
+@testable import VulpesCam
+
+final class VulpesCamTests: XCTestCase {
+    func testLensFocalLengthsAndPhysicalDevices() {
+        XCTAssertEqual(LensOption.ultraWide.focalLengthMM, 13)
+        XCTAssertEqual(LensOption.ultraWide.physicalDeviceType, .builtInUltraWideCamera)
+
+        XCTAssertEqual(LensOption.wide24.focalLengthMM, 24)
+        XCTAssertEqual(LensOption.wide24.physicalDeviceType, .builtInWideAngleCamera)
+        XCTAssertEqual(LensOption.wide24.deviceZoomFactor, 1.0, accuracy: 0.001)
+
+        XCTAssertEqual(LensOption.wide28.focalLengthMM, 28)
+        XCTAssertEqual(LensOption.wide28.deviceZoomFactor, 28.0 / 24.0, accuracy: 0.001)
+
+        XCTAssertEqual(LensOption.wide35.focalLengthMM, 35)
+        XCTAssertEqual(LensOption.wide35.deviceZoomFactor, 35.0 / 24.0, accuracy: 0.001)
+
+        XCTAssertEqual(LensOption.wide48.focalLengthMM, 48)
+        XCTAssertEqual(LensOption.wide48.deviceZoomFactor, 2.0, accuracy: 0.001)
+
+        XCTAssertEqual(LensOption.tele120.focalLengthMM, 120)
+        XCTAssertEqual(LensOption.tele120.physicalDeviceType, .builtInTelephotoCamera)
+    }
+
+    func testShutterSpeedClampingAndFormatting() {
+        let tooFast = ShutterSpeed.clamped(1.0 / 32000.0)
+        XCTAssertEqual(tooFast.durationSeconds ?? 0, ShutterSpeed.minSeconds, accuracy: 0.000001)
+        XCTAssertEqual(tooFast.displayString, "1/8000s")
+
+        let tooSlow = ShutterSpeed.clamped(120.0)
+        XCTAssertEqual(tooSlow.durationSeconds ?? 0, ShutterSpeed.maxSeconds, accuracy: 0.001)
+        XCTAssertEqual(tooSlow.displayString, "30s")
+
+        let bulb = ShutterSpeed.bulb
+        XCTAssertTrue(bulb.isBulb)
+        XCTAssertNil(bulb.durationSeconds)
+        XCTAssertEqual(bulb.displayString, "BULB")
+    }
+
+    func testExposureSettingsClamping() {
+        var settings = ExposureSettings()
+        settings.iso = 99999
+        settings.whiteBalanceKelvin = 100
+        settings.whiteBalanceTint = 500
+        settings.focusPosition = -2.0
+        settings.clampAll()
+
+        XCTAssertEqual(settings.iso, ExposureSettings.maxISO)
+        XCTAssertEqual(settings.whiteBalanceKelvin, ExposureSettings.minKelvin)
+        XCTAssertEqual(settings.whiteBalanceTint, ExposureSettings.maxTint)
+        XCTAssertEqual(settings.focusPosition, ExposureSettings.minFocus)
+
+        settings.iso = 1
+        settings.whiteBalanceKelvin = 20000
+        settings.whiteBalanceTint = -300
+        settings.focusPosition = 3.5
+        settings.clampAll()
+
+        XCTAssertEqual(settings.iso, ExposureSettings.minISO)
+        XCTAssertEqual(settings.whiteBalanceKelvin, ExposureSettings.maxKelvin)
+        XCTAssertEqual(settings.whiteBalanceTint, ExposureSettings.minTint)
+        XCTAssertEqual(settings.focusPosition, ExposureSettings.maxFocus)
+    }
+
+    func testCaptureFormatsAndCodecs() {
+        XCTAssertTrue(CaptureFormat.heif.isPhoto)
+        XCTAssertTrue(CaptureFormat.proRAW12.isProRAW)
+        XCTAssertEqual(CaptureFormat.proRAW12.targetPhotoMegapixels, 12)
+        XCTAssertEqual(CaptureFormat.proRAW48.targetPhotoMegapixels, 48)
+        XCTAssertTrue(CaptureFormat.video4KHEVC.isVideo)
+        XCTAssertEqual(CaptureFormat.video4KHEVC.videoCodec, .hevc)
+        XCTAssertEqual(CaptureFormat.video4KProRes.videoCodec, .proRes422)
+    }
+}
