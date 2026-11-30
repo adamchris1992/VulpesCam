@@ -36,15 +36,15 @@ final class CameraEngine: NSObject, ObservableObject {
 
     // MARK: - AVFoundation Pipeline
 
-    private nonisolated let session = AVCaptureSession()
+    private nonisolated(unsafe) let session = AVCaptureSession()
     private nonisolated let sessionQueue = DispatchQueue(label: "com.vulpescam.session", qos: .userInitiated)
     private nonisolated let videoOutputQueue = DispatchQueue(label: "com.vulpescam.videoOutput", qos: .userInteractive)
 
     private nonisolated(unsafe) var videoInput: AVCaptureDeviceInput?
     private nonisolated(unsafe) var audioInput: AVCaptureDeviceInput?
-    private nonisolated let videoDataOutput = AVCaptureVideoDataOutput()
-    private nonisolated let photoOutput = AVCapturePhotoOutput()
-    private nonisolated let movieOutput = AVCaptureMovieFileOutput()
+    private nonisolated(unsafe) let videoDataOutput = AVCaptureVideoDataOutput()
+    private nonisolated(unsafe) let photoOutput = AVCapturePhotoOutput()
+    private nonisolated(unsafe) let movieOutput = AVCaptureMovieFileOutput()
 
     private let photoLibraryService = PhotoLibraryService()
     private var startTimestamp: CFAbsoluteTime = 0
