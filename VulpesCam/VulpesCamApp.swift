@@ -8,7 +8,9 @@ struct VulpesCamApp: App {
         WindowGroup {
             ContentView(engine: cameraEngine)
                 .onAppear {
-                    cameraEngine.start()
+                    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                        cameraEngine.start()
+                    }
                 }
         }
     }

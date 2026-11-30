@@ -14,13 +14,29 @@ targets:
     platform: iOS
     sources:
       - path: VulpesCam
+        excludes:
+          - Info.plist
     info:
       path: VulpesCam/Info.plist
+      properties:
+        CFBundleDisplayName: VulpesCam
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSCameraUsageDescription: "VulpesCam requires camera access to render the live viewfinder and capture RAW/HEIF photos and 4K video."
+        NSMicrophoneUsageDescription: "VulpesCam requires microphone access to record audio with 4K HEVC and ProRes video."
+        NSPhotoLibraryUsageDescription: "VulpesCam saves captured photos and videos directly to your Apple Photos library and optional VulpesCam album."
+        NSPhotoLibraryAddUsageDescription: "VulpesCam saves captured photos and videos directly to your Apple Photos library."
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities:
+          - arm64
+          - metal
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.vulpescam.app
-        INFOPLIST_FILE: VulpesCam/Info.plist
-        GENERATE_INFOPLIST_FILE: NO
   VulpesCamTests:
     type: bundle.unit-test
     platform: iOS
