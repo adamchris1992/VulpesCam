@@ -6,6 +6,7 @@ struct ContentView: View {
     @StateObject private var orientationObserver = DeviceOrientationObserver()
     @State private var isPinching = false
     @State private var isVideoHUDHidden = false
+    @State private var showMonitoringLab = false
     @State private var verticalSwipeBaseEV: Float = 0
     @State private var verticalSwipeBaseShutterIdx: Int = 6
     @State private var lastVerticalTickStep: Int = 0
@@ -18,6 +19,16 @@ struct ContentView: View {
             // Live Metal Viewfinder with Pinch-to-Zoom + Vertical Swipe Gestures
             MetalViewfinderView(renderer: engine.viewfinderRenderer)
                 .ignoresSafeArea()
+
+            // Stage 3 Composition Guides, Aspect Mattes & Dual-Axis Horizon Level
+            CompositionGuidesView(
+                guide: engine.monitoring.compositionGuide,
+                aspectMatte: engine.monitoring.aspectMatte,
+                horizonEnabled: engine.monitoring.horizonLevelEnabled,
+                motionLevel: engine.motionLevel,
+                isLandscape: orientationObserver.isLandscape
+            )
+            .ignoresSafeArea()
 
             // Tap-to-focus / Split AF-AE Reticle / 2x-4x Focus Loupe Overlay
             ViewfinderOverlayView(engine: engine, isHUDHidden: engine.captureFormat.isVideo && isVideoHUDHidden)
@@ -45,7 +56,8 @@ struct ContentView: View {
                         audioMonitor: engine.audioMonitor,
                         tentacleSync: engine.tentacleSync,
                         rotationAngle: angle,
-                        onOpenPhotos: openPhotoGallery
+                        onOpenPhotos: openPhotoGallery,
+                        onOpenMonitoring: { showMonitoringLab = true }
                     )
                     .padding(.vertical, 10)
                     .transition(.opacity)
@@ -65,7 +77,11 @@ struct ContentView: View {
                 }
             } else {
                 VStack(spacing: 10) {
-                    PhotoTopStatusBar(engine: engine, rotationAngle: angle)
+                    PhotoTopStatusBar(
+                        engine: engine,
+                        rotationAngle: angle,
+                        onOpenMonitoring: { showMonitoringLab = true }
+                    )
 
                     statusAndErrorBanners
 
@@ -92,6 +108,9 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showMonitoringLab) {
+            MonitoringLabSheet(engine: engine)
+        }
     }
 
     @ViewBuilder

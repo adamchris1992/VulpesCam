@@ -6,6 +6,7 @@ import SwiftUI
 struct PhotoTopStatusBar: View {
     @ObservedObject var engine: CameraEngine
     var rotationAngle: Angle = .zero
+    var onOpenMonitoring: (() -> Void)? = nil
     @State private var showMeterPopover = false
 
     private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
@@ -93,6 +94,29 @@ struct PhotoTopStatusBar: View {
                 }
 
                 Spacer(minLength: 4)
+
+                // Stage 3 Monitoring & Color Lab Pill
+                if let onOpenMonitoring {
+                    let assistActive = engine.monitoring.focusPeakingEnabled ||
+                        engine.monitoring.falseColorEnabled ||
+                        engine.monitoring.zebrasEnabled ||
+                        engine.monitoring.activeLUTName != nil ||
+                        engine.monitoring.horizonLevelEnabled
+                    Button {
+                        onOpenMonitoring()
+                    } label: {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: VulpesMetrics.pillHeight, height: VulpesMetrics.pillHeight)
+                            .background(assistActive ? Color.vulpesAmber : Color.vulpesHUD)
+                            .foregroundColor(assistActive ? .black : .white)
+                            .overlay(Circle().stroke(assistActive ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
+                            .clipShape(Circle())
+                            .rotationEffect(rotationAngle)
+                            .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
+                    }
+                    .accessibilityLabel("Monitoring and Color Lab")
+                }
 
                 // Center/Right: Compact EV Pill (expands Hardware Meter + RGB Histogram on tap)
                 Button {

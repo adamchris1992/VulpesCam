@@ -13,6 +13,7 @@ struct VideoCinemaHUD: View {
 
     @State private var expandedDrawer: CinemaDrawer?
     let onOpenPhotos: () -> Void
+    var onOpenMonitoring: (() -> Void)? = nil
 
     private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
 
@@ -348,6 +349,24 @@ struct VideoCinemaHUD: View {
                     engine.cycleFlashMode()
                 } label: {
                     telemetryPill(title: "TORCH", value: engine.flashMode.rawValue, highlight: engine.flashMode == .on)
+                }
+
+                // Stage 3 Monitoring & Color Lab Pill
+                if let onOpenMonitoring {
+                    let assistActive = engine.monitoring.focusPeakingEnabled ||
+                        engine.monitoring.falseColorEnabled ||
+                        engine.monitoring.zebrasEnabled ||
+                        engine.monitoring.activeLUTName != nil ||
+                        engine.monitoring.colorProfile == .appleLog
+                    Button {
+                        onOpenMonitoring()
+                    } label: {
+                        telemetryPill(
+                            title: "COLOR",
+                            value: engine.monitoring.activeLUTName != nil ? "LUT" : engine.monitoring.colorProfile.rawValue,
+                            highlight: assistActive
+                        )
+                    }
                 }
             }
             .padding(.horizontal, 12)

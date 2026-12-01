@@ -168,4 +168,39 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .landscapeRight), 180, accuracy: 0.01)
         XCTAssertFalse(DeviceOrientationObserver.isValidInterfaceOrientation(.faceUp))
     }
+
+    func testCubeLUTParserAndBuiltInLUT() throws {
+        let sampleCube = """
+        TITLE "Test 2x2x2"
+        LUT_3D_SIZE 2
+        0.0 0.0 0.0
+        1.0 0.0 0.0
+        0.0 1.0 0.0
+        1.0 1.0 0.0
+        0.0 0.0 1.0
+        1.0 0.0 1.0
+        0.0 1.0 1.0
+        1.0 1.0 1.0
+        """
+        let parsed = try CubeLUTParser.parse(contents: sampleCube, name: "Fallback")
+        XCTAssertEqual(parsed.name, "Test 2x2x2")
+        XCTAssertEqual(parsed.dimension, 2)
+        XCTAssertEqual(parsed.data.count, 2 * 2 * 2 * 4 * MemoryLayout<Float>.size)
+
+        let builtIn = CubeLUTParser.builtInRec709LUT()
+        XCTAssertEqual(builtIn.dimension, 16)
+        XCTAssertEqual(builtIn.data.count, 16 * 16 * 16 * 4 * MemoryLayout<Float>.size)
+    }
+
+    func testMonitoringSettingsAndAccessoryProfiles() {
+        let monitoring = MonitoringSettings()
+        XCTAssertFalse(monitoring.focusPeakingEnabled)
+        XCTAssertFalse(monitoring.falseColorEnabled)
+        XCTAssertFalse(monitoring.zebrasEnabled)
+        XCTAssertEqual(monitoring.zebraSkinThreshold, 0.70, accuracy: 0.001)
+        XCTAssertEqual(monitoring.zebraHighlightThreshold, 0.95, accuracy: 0.001)
+        XCTAssertEqual(AnamorphicDesqueeze.x133.factor, 1.33, accuracy: 0.001)
+        XCTAssertEqual(AnamorphicDesqueeze.x155.factor, 1.55, accuracy: 0.001)
+        XCTAssertEqual(AspectRatioMatte.scope239.ratio ?? 0, 2.39, accuracy: 0.001)
+    }
 }

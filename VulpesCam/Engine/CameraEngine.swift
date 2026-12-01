@@ -83,6 +83,10 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published private(set) var storageCountdown: String = "--:--:--"
     @Published var stealthOrientationLock: Bool = false
 
+    // Stage 3 Monitoring, Color Science & External Storage
+    @Published var monitoring = MonitoringSettings()
+    private(set) var activeLUT: ParsedCubeLUT?
+
     @Published var statusMessage: String?
     @Published var errorMessage: String?
 
@@ -90,6 +94,8 @@ final class CameraEngine: NSObject, ObservableObject {
 
     let audioMonitor = AudioMonitorService()
     let tentacleSync = TentacleSyncService()
+    let motionLevel = MotionLevelService()
+    let externalStorage = ExternalStorageService()
 
     var viewfinderRenderer: MetalViewfinderRenderer? {
         hardware.viewfinderRenderer
@@ -1019,15 +1025,55 @@ final class CameraEngine: NSObject, ObservableObject {
         activePhotoDelegates.removeValue(forKey: settingsID)
         switch result {
         case .success(let payload):
-            if let thumbSource = payload.alternateData ?? Optional(payload.primaryData),
+        if let thumbSource = payload.alternateData ?? Optional(payload.primaryData),
                let uiImage = UIImage(data: thumbSource) {
                 lastCapturedThumbnail = uiImage
             }
+
+            var primaryToSave = payload.primaryData
+            var alternateToSave = payload.alternateData
+
+            if monitoring.lutApplicationMode == .bakeIntoCapture,
+               let renderer = hardware.viewfinderRenderer {
+                if formatKind.includesRAW, let alt = alternateToSave {
+                    alternateToSave = renderer.bakeLookIfNeeded(
+                        imageData: alt,
+                        lut: activeLUT,
+                        halation: monitoring.halationEnabled,
+                        grain: monitoring.filmGrainEnabled
+                    )
+                } else if !formatKind.includesRAW {
+                    primaryToSave = renderer.bakeLookIfNeeded(
+                        imageData: primaryToSave,
+                        lut: activeLUT,
+                        halation: monitoring.halationEnabled,
+                        grain: monitoring.filmGrainEnabled
+                    )
+                }
+            }
+
+            if externalStorage.isReadyForExternalWrite, let folder = externalStorage.externalFolderURL {
+                do {
+                    let ext = formatKind.includesRAW ? "dng" : "heic"
+                    let dest = ExternalStorageService.makeCaptureURL(in: folder, prefix: "VulpesCam", ext: ext)
+                    try primaryToSave.write(to: dest)
+                    if let alt = alternateToSave {
+                        let altDest = ExternalStorageService.makeCaptureURL(in: folder, prefix: "VulpesCam", ext: "heic")
+                        try alt.write(to: altDest)
+                    }
+                    statusMessage = "Saved \(formatKind.rawValue) to \(externalStorage.destinationName)"
+                    return
+                } catch {
+                    errorMessage = "USB-C write failed: \(error.localizedDescription)"
+                    return
+                }
+            }
+
             do {
                 try await photoLibraryService.savePhoto(
-                    primaryData: payload.primaryData,
+                    primaryData: primaryToSave,
                     isRAW: formatKind.includesRAW,
-                    alternateProcessedData: payload.alternateData
+                    alternateProcessedData: alternateToSave
                 )
                 statusMessage = "Saved \(formatKind.rawValue) \(resolution.label)"
             } catch {
@@ -1064,10 +1110,13 @@ final class CameraEngine: NSObject, ObservableObject {
             if let bayerRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
                 !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
             }) {
+                // Process Zero: single-exposure 12/14-bit Bayer DNG + natural-contrast HEIF,
+                // bypassing multi-frame Deep Fusion / Smart HDR via .speed prioritization.
                 settings = AVCapturePhotoSettings(
                     rawPixelFormatType: bayerRaw,
-                    processedFormat: formatKind == .rawPlusHEIF ? [AVVideoCodecKey: processedCodec] : nil
+                    processedFormat: [AVVideoCodecKey: processedCodec]
                 )
+                settings.photoQualityPrioritization = .speed
             } else if hw.photoOutput.isAppleProRAWSupported,
                       let proRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
                           AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
@@ -1119,6 +1168,76 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - Stage 3 Monitoring, Color Science & 3D LUTs
+
+    func updateMonitoring(_ updated: MonitoringSettings) {
+        monitoring = updated
+        motionLevel.setEnabled(updated.horizonLevelEnabled)
+        hardware.viewfinderRenderer?.updateMonitoring(updated, lut: activeLUT)
+        HapticsManager.shared.tick()
+    }
+
+    func setColorProfile(_ profile: ColorProfile) {
+        monitoring.colorProfile = profile
+        let hw = hardware
+        hw.sessionQueue.async { [weak self] in
+            guard let device = hw.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+
+                if profile == .appleLog {
+                    if #available(iOS 17.0, *),
+                       device.activeFormat.supportedColorSpaces.contains(.appleLog) {
+                        device.activeColorSpace = .appleLog
+                    } else {
+                        Task { @MainActor [weak self] in
+                            self?.statusMessage = "Apple Log not supported on this lens/preset"
+                        }
+                    }
+                } else if device.activeFormat.supportedColorSpaces.contains(.P3_D65) {
+                    device.activeColorSpace = .P3_D65
+                } else {
+                    device.activeColorSpace = .sRGB
+                }
+            } catch {
+                // Ignore transient color space configuration error
+            }
+        }
+        updateMonitoring(monitoring)
+    }
+
+    func applyBuiltInLUT() {
+        let lut = CubeLUTParser.builtInRec709LUT()
+        activeLUT = lut
+        monitoring.activeLUTName = lut.name
+        updateMonitoring(monitoring)
+    }
+
+    func importCubeLUT(from url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { url.stopAccessingSecurityScopedResource() }
+        }
+        do {
+            let contents = try String(contentsOf: url, encoding: .utf8)
+            let name = url.deletingPathExtension().lastPathComponent
+            let lut = try CubeLUTParser.parse(contents: contents, name: name)
+            activeLUT = lut
+            monitoring.activeLUTName = lut.name
+            updateMonitoring(monitoring)
+            statusMessage = "Loaded LUT: \(lut.name)"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func clearLUT() {
+        activeLUT = nil
+        monitoring.activeLUTName = nil
+        updateMonitoring(monitoring)
+    }
+
     // MARK: - 4K HEVC / ProRes Video Recording
 
     func toggleVideoRecording() {
@@ -1135,6 +1254,11 @@ final class CameraEngine: NSObject, ObservableObject {
         let preset = videoCodecPreset
         let stealth = stealthOrientationLock
         let captureAngle = DeviceOrientationObserver.videoRotationAngle(for: UIDevice.current.orientation)
+        let externalFolder = externalStorage.isReadyForExternalWrite ? externalStorage.externalFolderURL : nil
+        let lensMetaLabel = monitoring.customLensLabel.isEmpty
+            ? (monitoring.anamorphicDesqueeze == .none ? nil : "Anamorphic \(monitoring.anamorphicDesqueeze.rawValue)")
+            : monitoring.customLensLabel
+
         hw.sessionQueue.async { [weak self] in
             guard let self else { return }
             Self.attachAudioInputAndMeterOutput(to: hw, delegate: self)
@@ -1150,11 +1274,26 @@ final class CameraEngine: NSObject, ObservableObject {
                 }
             }
 
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("VulpesCam-\(UUID().uuidString)")
-                .appendingPathExtension("mov")
+            if let lensMetaLabel {
+                let item = AVMutableMetadataItem()
+                item.keySpace = .quickTimeMetadata
+                item.key = AVMetadataKey.quickTimeMetadataKeyLensModel as (NSCopying & NSObjectProtocol)
+                item.value = lensMetaLabel as (NSCopying & NSObjectProtocol)
+                hw.movieOutput.metadata = [item]
+            } else {
+                hw.movieOutput.metadata = []
+            }
 
-            hw.movieOutput.startRecording(to: tempURL, recordingDelegate: self)
+            let destinationURL: URL
+            if let externalFolder {
+                destinationURL = ExternalStorageService.makeCaptureURL(in: externalFolder, prefix: "VulpesCam", ext: "mov")
+            } else {
+                destinationURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("VulpesCam-\(UUID().uuidString)")
+                    .appendingPathExtension("mov")
+            }
+
+            hw.movieOutput.startRecording(to: destinationURL, recordingDelegate: self)
             Task { @MainActor [weak self] in
                 self?.isRecordingVideo = true
                 self?.recordingStartTimestamp = CFAbsoluteTimeGetCurrent()
@@ -1200,6 +1339,13 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
             }
             if let error {
                 self.errorMessage = "Video recording failed: \(error.localizedDescription)"
+                return
+            }
+
+            if self.externalStorage.isReadyForExternalWrite,
+               let folder = self.externalStorage.externalFolderURL,
+               outputFileURL.path.hasPrefix(folder.path) {
+                self.statusMessage = "Saved \(self.videoCodecPreset.shortLabel) to \(self.externalStorage.destinationName)"
                 return
             }
 
