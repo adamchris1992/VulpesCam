@@ -24,24 +24,30 @@ struct PhotoControlDeck: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            // Pro Controls Pill Bar (Zero horizontal clipping)
+            // Pro Controls Pill Bar:
+            // Auto Mode: shows only AUTO and EV
+            // Manual Mode: expands SHUTTER, ISO, WB, FOCUS, EV
             HStack(spacing: 6) {
+                let isManual = engine.exposure.requiresPhysicalSensor
                 Button {
-                    if engine.exposure.requiresPhysicalSensor {
-                        engine.resetAllToAuto()
-                        activeParameter = nil
-                    } else {
-                        var updated = engine.exposure
-                        updated.isManualExposure = true
-                        engine.updateExposure(updated)
-                        activeParameter = .shutter
-                        HapticsManager.shared.detent()
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        if isManual {
+                            engine.resetAllToAuto()
+                            if activeParameter != .ev {
+                                activeParameter = nil
+                            }
+                        } else {
+                            var updated = engine.exposure
+                            updated.isManualExposure = true
+                            engine.updateExposure(updated)
+                            activeParameter = .shutter
+                            HapticsManager.shared.detent()
+                        }
                     }
                 } label: {
-                    let isManual = engine.exposure.requiresPhysicalSensor
                     Text(isManual ? "M" : "AUTO")
                         .font(.system(size: 10, weight: .heavy))
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 12)
                         .frame(height: VulpesMetrics.pillHeight)
                         .background(isManual ? Color.vulpesAmber : Color.vulpesHUD)
                         .foregroundColor(isManual ? .black : .vulpesAmber)
@@ -50,12 +56,18 @@ struct PhotoControlDeck: View {
                         .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
 
-                HStack(spacing: 5) {
-                    ForEach(orderedParameters) { param in
-                        parameterPill(for: param)
+                if isManual {
+                    HStack(spacing: 5) {
+                        ForEach(orderedParameters) { param in
+                            parameterPill(for: param)
+                        }
                     }
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity)
+                } else {
+                    parameterPill(for: .ev, expandToFill: false)
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, VulpesMetrics.horizontalMargin)
 
@@ -74,9 +86,32 @@ struct PhotoControlDeck: View {
                 onSelectMode: { engine.setCaptureMode($0) }
             )
 
-            // Primary Shutter Row (Single baseline, balanced margins)
+            // Primary Shutter Row (Bottom-left: RESET | Center: Shutter | Bottom-right: Gallery)
             HStack {
-                // Gallery Thumbnail Well (subtle clean border)
+                // Bottom-left: Reset / AF-AE Lock Indicator
+                Button {
+                    engine.resetAllToAuto()
+                    activeParameter = nil
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: engine.isHalfPressLocked ? "lock.fill" : "arrow.counterclockwise")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(engine.isHalfPressLocked ? "LOCK" : "RESET")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundColor(engine.isHalfPressLocked ? .vulpesAmber : .vulpesMuted)
+                    .frame(width: 46, height: 46)
+                }
+                .accessibilityLabel("Reset Manual Settings")
+
+                Spacer()
+
+                // Two-Stage Shutter Button
+                twoStageShutterButton
+
+                Spacer()
+
+                // Bottom-right: Gallery Thumbnail Well
                 Button {
                     onOpenPhotos()
                 } label: {
@@ -100,36 +135,13 @@ struct PhotoControlDeck: View {
                     .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Open Apple Photos")
-
-                Spacer()
-
-                // Two-Stage Shutter Button
-                twoStageShutterButton
-
-                Spacer()
-
-                // Reset / AF-AE Lock Indicator
-                Button {
-                    engine.resetAllToAuto()
-                    activeParameter = nil
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: engine.isHalfPressLocked ? "lock.fill" : "arrow.counterclockwise")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text(engine.isHalfPressLocked ? "LOCK" : "RESET")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                    .foregroundColor(engine.isHalfPressLocked ? .vulpesAmber : .vulpesMuted)
-                    .frame(width: 46, height: 46)
-                }
-                .accessibilityLabel("Reset Manual Settings")
             }
             .padding(.horizontal, 28)
             .padding(.top, 2)
         }
     }
 
-    private func parameterPill(for param: ManualParameter) -> some View {
+    private func parameterPill(for param: ManualParameter, expandToFill: Bool = true) -> some View {
         let isSelected = activeParameter == param
         let isManual = isParameterManual(param)
         let titleText = isManual ? valueLabel(for: param) : param.rawValue
@@ -139,7 +151,8 @@ struct PhotoControlDeck: View {
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, expandToFill ? 4 : 12)
+            .frame(maxWidth: expandToFill ? .infinity : nil)
             .frame(height: VulpesMetrics.pillHeight)
             .background(isSelected ? Color.vulpesAmber : Color.vulpesHUD)
             .foregroundColor(isSelected ? .black : (isManual ? .vulpesAmber : .white))

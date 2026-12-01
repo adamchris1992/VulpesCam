@@ -11,6 +11,14 @@ public enum MacroMode: String, CaseIterable, Identifiable, Sendable, Codable {
     case off = "Off"
 
     public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .auto: return "A"
+        case .on: return "ON"
+        case .off: return "OFF"
+        }
+    }
 }
 
 /// Explicit physical lens & focal-length presets for VulpesCam.

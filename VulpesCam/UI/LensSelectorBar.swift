@@ -70,8 +70,8 @@ struct LensSelectorBar: View {
                                 isMacroExpanded = false
                             }
                         } label: {
-                            Text(mode.rawValue.uppercased())
-                                .font(.system(size: 10, weight: .bold))
+                            Text(mode.shortLabel)
+                                .font(.system(size: 11, weight: .bold))
                                 .padding(.horizontal, 10)
                                 .frame(height: VulpesMetrics.pillHeight)
                                 .background(selected ? Color.vulpesAmber : Color.vulpesHUD)
@@ -90,19 +90,19 @@ struct LensSelectorBar: View {
                     }
                 } label: {
                     let isOn = macroMode == .on
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: "camera.macro")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("MACRO · \(macroMode.rawValue.uppercased())")
-                            .font(.system(size: 10, weight: .semibold))
+                        Text(macroMode.shortLabel)
+                            .font(.system(size: 11, weight: .bold))
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .frame(height: VulpesMetrics.pillHeight)
                     .background(isOn ? Color.vulpesAmber : Color.vulpesHUD)
                     .foregroundColor(isOn ? .black : .white)
                     .overlay(Capsule().stroke(isOn ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                     .clipShape(Capsule())
-                    .frame(minHeight: VulpesMetrics.minHitTarget)
+                    .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Macro Mode")
             }
