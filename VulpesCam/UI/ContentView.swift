@@ -16,6 +16,12 @@ struct ContentView: View {
         ZStack {
             Color.vulpesBlack.ignoresSafeArea()
 
+            // Hardware Shutter (Volume / Camera Control)
+            HardwareShutterView {
+                engine.handleShutterTap()
+            }
+            .frame(width: 0, height: 0)
+
             // Live Metal Viewfinder with Pinch-to-Zoom + Vertical Swipe Gestures
             MetalViewfinderView(renderer: engine.viewfinderRenderer)
                 .ignoresSafeArea()

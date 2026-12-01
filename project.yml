@@ -25,7 +25,7 @@ targets:
         NSCameraUsageDescription: "VulpesCam requires camera access to render the live viewfinder and capture RAW/HEIF photos and 4K video."
         NSMicrophoneUsageDescription: "VulpesCam requires microphone access to record audio with 4K HEVC and ProRes video."
         NSBluetoothAlwaysUsageDescription: "VulpesCam uses Bluetooth to receive wireless timecode from Tentacle Sync devices in Cinema Video mode."
-        NSPhotoLibraryUsageDescription: "VulpesCam saves captured photos and videos directly to your Apple Photos library and optional VulpesCam album."
+        NSPhotoLibraryUsageDescription: "VulpesCam saves captured photos and videos directly to your Apple Photos library."
         NSPhotoLibraryAddUsageDescription: "VulpesCam saves captured photos and videos directly to your Apple Photos library."
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities:
@@ -33,10 +33,56 @@ targets:
           - metal
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+    dependencies:
+      - target: VulpesCamControlExtension
+      - target: VulpesCamLockedExtension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.vulpes.vulpescam
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  VulpesCamControlExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VulpesCamControlExtension
+        excludes:
+          - Info.plist
+      - path: VulpesCam/Intents/VulpesCaptureIntent.swift
+    info:
+      path: VulpesCamControlExtension/Info.plist
+      properties:
+        CFBundleDisplayName: VulpesCam
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vulpes.vulpescam.ControlWidget
+
+  VulpesCamLockedExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VulpesCamLockedExtension
+        excludes:
+          - Info.plist
+      - path: VulpesCam/Intents/VulpesCaptureIntent.swift
+      - path: VulpesCam/UI/HardwareShutterView.swift
+    info:
+      path: VulpesCamLockedExtension/Info.plist
+      properties:
+        CFBundleDisplayName: VulpesCam
+        NSCameraUsageDescription: "VulpesCam requires camera access to capture photos from the Lock Screen."
+        NSMicrophoneUsageDescription: "VulpesCam requires microphone access for video capture."
+        NSPhotoLibraryAddUsageDescription: "VulpesCam saves Lock Screen captures directly to your Apple Photos library."
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.locked-camera-capture
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vulpes.vulpescam.LockedCamera
+
   VulpesCamTests:
     type: bundle.unit-test
     platform: iOS
