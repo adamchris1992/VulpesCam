@@ -1277,7 +1277,7 @@ final class CameraEngine: NSObject, ObservableObject {
             if let lensMetaLabel {
                 let item = AVMutableMetadataItem()
                 item.keySpace = .quickTimeMetadata
-                item.key = AVMetadataKey.quickTimeMetadataKeyLensModel as (NSCopying & NSObjectProtocol)
+                item.key = AVMetadataKey(rawValue: "com.apple.quicktime.camera.lens_model") as (NSCopying & NSObjectProtocol)
                 item.value = lensMetaLabel as (NSCopying & NSObjectProtocol)
                 hw.movieOutput.metadata = [item]
             } else {
