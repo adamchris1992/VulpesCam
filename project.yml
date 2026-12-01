@@ -36,6 +36,7 @@ targets:
     dependencies:
       - target: VulpesCamControlExtension
       - target: VulpesCamLockedExtension
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.vulpes.vulpescam
@@ -61,7 +62,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.vulpes.vulpescam.ControlWidget
 
   VulpesCamLockedExtension:
-    type: app-extension
+    type: extensionkit-extension
     platform: iOS
     deploymentTarget: "18.0"
     sources:
