@@ -900,10 +900,11 @@ final class CameraEngine: NSObject, ObservableObject {
                     }
                     switch result {
                     case .success(let payload):
-                        if let thumbSource = payload.alternateData ?? Optional(payload.primaryData),
-                           let uiImage = UIImage(data: thumbSource) {
+                        if let thumbSource = payload.alternateData ?? Optional(payload.primaryData) {
                             await MainActor.run {
-                                self?.lastCapturedThumbnail = uiImage
+                                if let uiImage = UIImage(data: thumbSource) {
+                                    self?.lastCapturedThumbnail = uiImage
+                                }
                             }
                         }
                         do {
