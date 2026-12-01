@@ -91,4 +91,51 @@ final class VulpesCamTests: XCTestCase {
         exposure.isManualFocus = true
         XCTAssertTrue(exposure.requiresPhysicalSensor)
     }
+
+    func testFlashModeCycleAndAVMapping() {
+        XCTAssertEqual(FlashMode.auto.next(), .on)
+        XCTAssertEqual(FlashMode.on.next(), .off)
+        XCTAssertEqual(FlashMode.off.next(), .auto)
+        XCTAssertEqual(FlashMode.auto.avFlashMode, .auto)
+        XCTAssertEqual(FlashMode.on.avFlashMode, .on)
+        XCTAssertEqual(FlashMode.off.avFlashMode, .off)
+    }
+
+    func testStage2PhotoFormatsAndResolutions() {
+        XCTAssertTrue(PhotoFormatKind.p0RAW.includesRAW)
+        XCTAssertTrue(PhotoFormatKind.proRAW.isProRAW)
+        XCTAssertTrue(PhotoFormatKind.rawPlusHEIF.includesProcessedHEIF)
+        XCTAssertFalse(PhotoFormatKind.heif.includesRAW)
+        XCTAssertEqual(PhotoResolution.allCases.map(\.label), ["12MP", "24MP", "48MP"])
+    }
+
+    func testShutterAngleAndNativeBaseISO() {
+        let shutter180At24 = ShutterSpeed.fromShutterAngle(180.0, fps: 24.0)
+        XCTAssertEqual(shutter180At24.durationSeconds ?? 0, 1.0 / 48.0, accuracy: 0.0001)
+        XCTAssertEqual(shutter180At24.compactFractionString, "1/48")
+
+        XCTAssertTrue(ExposureSettings.isNativeBaseISO(100))
+        XCTAssertTrue(ExposureSettings.isNativeBaseISO(400))
+        XCTAssertTrue(ExposureSettings.isNativeBaseISO(800))
+        XCTAssertFalse(ExposureSettings.isNativeBaseISO(320))
+
+        var exp = ExposureSettings()
+        exp.evBias = 9.0
+        exp.clampAll()
+        XCTAssertEqual(exp.evBias, 3.0)
+        exp.evBias = -9.0
+        exp.clampAll()
+        XCTAssertEqual(exp.evBias, -3.0)
+    }
+
+    func testCinemaTelemetryFormatting() {
+        XCTAssertEqual(CinemaTelemetryFormatter.formatTimecode(seconds: 3661.5, fps: 24.0), "01:01:01:12")
+        let countdown = CinemaTelemetryFormatter.formatStorageCountdown(
+            availableBytes: 3600 * 12_500_000,
+            bytesPerSecond: 12_500_000
+        )
+        XCTAssertEqual(countdown, "01:00:00")
+        XCTAssertEqual(VideoFrameRate.fps23_98.label, "23.98")
+        XCTAssertEqual(VideoFrameRate.fps240.label, "240")
+    }
 }

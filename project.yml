@@ -24,6 +24,7 @@ targets:
         CFBundleVersion: "1"
         NSCameraUsageDescription: "VulpesCam requires camera access to render the live viewfinder and capture RAW/HEIF photos and 4K video."
         NSMicrophoneUsageDescription: "VulpesCam requires microphone access to record audio with 4K HEVC and ProRes video."
+        NSBluetoothAlwaysUsageDescription: "VulpesCam uses Bluetooth to receive wireless timecode from Tentacle Sync devices in Cinema Video mode."
         NSPhotoLibraryUsageDescription: "VulpesCam saves captured photos and videos directly to your Apple Photos library and optional VulpesCam album."
         NSPhotoLibraryAddUsageDescription: "VulpesCam saves captured photos and videos directly to your Apple Photos library."
         UILaunchScreen: {}

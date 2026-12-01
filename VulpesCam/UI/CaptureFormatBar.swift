@@ -15,14 +15,15 @@ struct CaptureFormatBar: View {
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 22)
                         .padding(.vertical, 9)
-                        .background(selectedMode == mode ? Color.orange : Color.clear)
+                        .background(selectedMode == mode ? Color.vulpesAmber : Color.clear)
                         .foregroundColor(selectedMode == mode ? .black : .white.opacity(0.8))
                         .clipShape(Capsule())
                 }
             }
         }
         .padding(4)
-        .background(Color.black.opacity(0.65))
+        .background(Color.vulpesHUD)
+        .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
         .clipShape(Capsule())
     }
 }

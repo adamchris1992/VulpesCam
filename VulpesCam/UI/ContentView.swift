@@ -3,16 +3,23 @@ import UIKit
 
 struct ContentView: View {
     @ObservedObject var engine: CameraEngine
-    @State private var showManualPanel = false
     @State private var isPinching = false
+    @State private var isVideoHUDHidden = false
+    @State private var verticalSwipeBaseEV: Float = 0
+    @State private var verticalSwipeBaseShutterIdx: Int = 6
+    @State private var lastVerticalTickStep: Int = 0
+    @State private var swipeIndicatorText: String?
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.vulpesBlack.ignoresSafeArea()
 
-            // Live Metal Viewfinder with Pinch-to-Zoom
+            // Live Metal Viewfinder with Pinch-to-Zoom + Vertical Swipe Gestures
             MetalViewfinderView(renderer: engine.viewfinderRenderer)
                 .ignoresSafeArea()
+
+            // Tap-to-focus / Split AF-AE Reticle / 2x-4x Focus Loupe Overlay
+            ViewfinderOverlayView(engine: engine, isHUDHidden: engine.captureFormat.isVideo && isVideoHUDHidden)
                 .gesture(
                     MagnificationGesture()
                         .onChanged { value in
@@ -26,199 +33,137 @@ struct ContentView: View {
                             isPinching = false
                         }
                 )
+                .simultaneousGesture(viewfinderVerticalSwipeGesture)
 
-            VStack(spacing: 10) {
-                // Top HUD
-                topHUD
-
-                if let status = engine.statusMessage {
-                    Text(status)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.65))
-                        .clipShape(Capsule())
-                }
-
-                if let error = engine.errorMessage {
-                    Text(error)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.red)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.8))
-                        .clipShape(Capsule())
-                        .onTapGesture {
-                            engine.errorMessage = nil
-                        }
-                }
-
-                Spacer()
-
-                if showManualPanel {
-                    ManualControlsSheet(
-                        exposure: $engine.exposure,
-                        onApply: { updated in
-                            engine.updateExposure(updated)
-                        }
+            // Dual-Personality HUD
+            if engine.captureFormat.isVideo {
+                if !isVideoHUDHidden {
+                    VideoCinemaHUD(
+                        engine: engine,
+                        audioMonitor: engine.audioMonitor,
+                        tentacleSync: engine.tentacleSync,
+                        onOpenPhotos: openPhotoGallery
                     )
+                    .padding(.vertical, 10)
+                    .transition(.opacity)
+                } else {
+                    VStack {
+                        Spacer()
+                        Text("SWIPE TO SHOW HUD")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(.vulpesAmber.opacity(0.75))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Color.vulpesHUD)
+                            .clipShape(Capsule())
+                            .padding(.bottom, 16)
+                    }
                 }
+            } else {
+                VStack(spacing: 8) {
+                    PhotoTopStatusBar(engine: engine)
 
-                // Collapsible Zoom & Macro Selector
-                LensSelectorBar(
-                    selectedLens: engine.selectedLens,
-                    displayZoomFactor: engine.displayZoomFactor,
-                    macroMode: engine.macroMode,
-                    onSelectLens: { engine.selectLens($0) },
-                    onSelectMacroMode: { engine.setMacroMode($0) }
-                )
+                    statusAndErrorBanners
 
-                // Bigger PHOTO / VIDEO Toggle
-                CaptureFormatBar(
-                    selectedMode: engine.captureFormat.mode,
-                    onSelectMode: { engine.setCaptureMode($0) }
-                )
+                    Spacer()
 
-                // Bottom Action Bar
-                bottomControls
+                    PhotoControlDeck(engine: engine, onOpenPhotos: openPhotoGallery)
+                }
+                .padding(.vertical, 10)
             }
-            .padding(.vertical, 12)
+
+            // Transient vertical-swipe EV/Shutter HUD badge
+            if let swipeText = swipeIndicatorText {
+                Text(swipeText)
+                    .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                    .foregroundColor(.vulpesAmber)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.vulpesHUD)
+                    .overlay(Capsule().stroke(Color.vulpesAmber, lineWidth: 1))
+                    .clipShape(Capsule())
+            }
         }
         .preferredColorScheme(.dark)
     }
 
-    private var topHUD: some View {
-        HStack {
-            Spacer()
-
-            // Image / Video Format Menu
-            Menu {
-                Section("Photo Format") {
-                    ForEach(CaptureFormat.photoFormats) { format in
-                        Button {
-                            engine.selectCaptureFormat(format)
-                        } label: {
-                            HStack {
-                                Text(format.rawValue)
-                                if engine.captureFormat == format {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                        .disabled(!isFormatAvailable(format))
-                    }
-                }
-
-                Section("Video Format") {
-                    ForEach(CaptureFormat.videoFormats) { format in
-                        Button {
-                            engine.selectCaptureFormat(format)
-                        } label: {
-                            HStack {
-                                Text(format.rawValue)
-                                if engine.captureFormat == format {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                        .disabled(!isFormatAvailable(format))
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "camera.aperture")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text(engine.captureFormat.rawValue)
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color.black.opacity(0.65))
-                .foregroundColor(.white)
+    @ViewBuilder
+    private var statusAndErrorBanners: some View {
+        if let status = engine.statusMessage {
+            Text(status)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundColor(.vulpesAmber)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.vulpesHUD)
                 .clipShape(Capsule())
-            }
         }
-        .padding(.horizontal, 14)
+
+        if let error = engine.errorMessage {
+            Text(error)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundColor(.red)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.85))
+                .clipShape(Capsule())
+                .onTapGesture {
+                    engine.errorMessage = nil
+                }
+        }
     }
 
-    private var bottomControls: some View {
-        HStack(spacing: 42) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showManualPanel.toggle()
-                }
-            } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 22))
-                    Text("MANUAL")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                }
-                .foregroundColor(showManualPanel ? .orange : .white)
-                .frame(width: 60)
-            }
+    /// Photo Mode: Vertical swipe adjusts EV (Auto) or Shutter Speed (Manual) with Core Haptics ticks.
+    /// Video Mode: Vertical swipe hides/shows all Cinema HUD elements (Swipe-to-Clear).
+    private var viewfinderVerticalSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                guard abs(value.translation.height) > abs(value.translation.width) else { return }
 
-            // Shutter / Record Button
-            Button {
-                engine.handleShutterTap()
-            } label: {
-                ZStack {
-                    Circle()
-                        .strokeBorder(Color.white, lineWidth: 3)
-                        .frame(width: 74, height: 74)
+                if engine.captureFormat.isPhoto {
+                    if lastVerticalTickStep == 0 && swipeIndicatorText == nil {
+                        verticalSwipeBaseEV = engine.exposure.evBias
+                        verticalSwipeBaseShutterIdx = ShutterSpeed.standardStops.firstIndex(of: engine.exposure.shutterSpeed) ?? 6
+                    }
 
-                    if engine.captureFormat.isVideo {
-                        RoundedRectangle(cornerRadius: engine.isRecordingVideo ? 6 : 30)
-                            .fill(Color.red)
-                            .frame(width: engine.isRecordingVideo ? 28 : 58, height: engine.isRecordingVideo ? 28 : 58)
-                    } else if engine.isBulbCapturing {
-                        VStack(spacing: 2) {
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color.orange)
-                                .frame(width: 24, height: 24)
-                            Text(String(format: "%.1fs", engine.bulbElapsedSeconds))
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(.orange)
+                    let delta = Float(-value.translation.height / 180.0)
+                    if engine.exposure.isManualExposure {
+                        let stopOffset = Int((delta * 6.0).rounded())
+                        let newIdx = min(max(verticalSwipeBaseShutterIdx + stopOffset, 0), ShutterSpeed.standardStops.count - 1)
+                        if newIdx != lastVerticalTickStep {
+                            lastVerticalTickStep = newIdx
+                            var updated = engine.exposure
+                            updated.shutterSpeed = ShutterSpeed.standardStops[newIdx]
+                            engine.updateExposure(updated)
+                            HapticsManager.shared.tick()
                         }
+                        swipeIndicatorText = "SHUTTER \(engine.exposure.shutterSpeed.displayString)"
                     } else {
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 60, height: 60)
+                        let newEV = ExposureSettings.clamp(verticalSwipeBaseEV + delta * 3.0, min: -3.0, max: 3.0)
+                        let step = Int((newEV * 3.0).rounded())
+                        if step != lastVerticalTickStep {
+                            lastVerticalTickStep = step
+                            var updated = engine.exposure
+                            updated.evBias = newEV
+                            engine.updateExposure(updated)
+                            HapticsManager.shared.tick()
+                        }
+                        swipeIndicatorText = String(format: "EV %+.1f", newEV)
                     }
                 }
             }
-
-            // Open Apple Photo Gallery
-            Button {
-                openPhotoGallery()
-            } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 22))
-                    Text("PHOTOS")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .onEnded { value in
+                if engine.captureFormat.isVideo,
+                   abs(value.translation.height) > 55,
+                   abs(value.translation.height) > abs(value.translation.width) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isVideoHUDHidden.toggle()
+                    }
+                    HapticsManager.shared.detent()
                 }
-                .foregroundColor(.white)
-                .frame(width: 60)
+                lastVerticalTickStep = 0
+                swipeIndicatorText = nil
             }
-        }
-        .padding(.top, 4)
-    }
-
-    private func isFormatAvailable(_ format: CaptureFormat) -> Bool {
-        switch format {
-        case .heif, .jpeg, .video4KHEVC:
-            return true
-        case .proRAW12:
-            return engine.supportsProRAW
-        case .proRAW48:
-            return engine.supportsProRAW && engine.supports48MP
-        case .video4KProRes:
-            return engine.supportsProRes
-        }
     }
 
     private func openPhotoGallery() {

@@ -61,6 +61,14 @@ public enum ShutterSpeed: Equatable, Hashable, Sendable, Codable {
         .bulb
     ]
 
+    /// Computes shutter speed from cinema shutter angle (e.g. 180°) and frame rate.
+    public static func fromShutterAngle(_ degrees: Double, fps: Double) -> ShutterSpeed {
+        let safeFPS = max(fps, 1.0)
+        let safeAngle = min(max(degrees, 11.25), 360.0)
+        let seconds = safeAngle / (360.0 * safeFPS)
+        return .clamped(seconds)
+    }
+
     public var displayString: String {
         switch self {
         case .bulb:
@@ -76,6 +84,31 @@ public enum ShutterSpeed: Equatable, Hashable, Sendable, Codable {
             }
         }
     }
+
+    public var compactFractionString: String {
+        switch self {
+        case .bulb:
+            return "BULB"
+        case .seconds(let s):
+            if s < 0.3 {
+                let denom = Int((1.0 / s).rounded())
+                return "1/\(max(denom, 1))"
+            } else {
+                return String(format: "%.1fs", s)
+            }
+        }
+    }
+}
+
+/// Interactive parameter tabs for the Photo Mode bottom thumb-wheel deck.
+public enum ManualParameter: String, CaseIterable, Identifiable, Sendable {
+    case ev = "EV"
+    case shutter = "SHUTTER"
+    case iso = "ISO"
+    case wb = "WB"
+    case focus = "FOCUS"
+
+    public var id: String { rawValue }
 }
 
 /// Complete manual exposure, white balance, and focus state for the sensor engine.
@@ -88,10 +121,23 @@ public struct ExposureSettings: Equatable, Sendable, Codable {
     public static let maxTint: Float = 150.0
     public static let minFocus: Float = 0.0
     public static let maxFocus: Float = 1.0
+    public static let minEVBias: Float = -3.0
+    public static let maxEVBias: Float = 3.0
 
+    /// Native base ISOs for iPhone Pro sensors (marked with `*` in Cinema HUD).
+    public static let nativeBaseISOs: [Float] = [50, 100, 400, 800, 1600]
+
+    public static func isNativeBaseISO(_ iso: Float) -> Bool {
+        nativeBaseISOs.contains { abs($0 - iso) < 3.0 }
+    }
+
+    public var evBias: Float = 0.0
     public var isManualExposure: Bool = false
     public var shutterSpeed: ShutterSpeed = .seconds(1.0 / 125.0)
     public var iso: Float = 100.0
+
+    public var isShutterAngleLocked: Bool = true
+    public var shutterAngleDegrees: Double = 180.0
 
     public var isManualWhiteBalance: Bool = false
     public var whiteBalanceKelvin: Float = 5600.0
@@ -112,7 +158,9 @@ public struct ExposureSettings: Equatable, Sendable, Codable {
         if case .seconds(let s) = shutterSpeed {
             shutterSpeed = .clamped(s)
         }
+        evBias = Self.clamp(evBias, min: Self.minEVBias, max: Self.maxEVBias)
         iso = Self.clamp(iso, min: Self.minISO, max: Self.maxISO)
+        shutterAngleDegrees = Swift.min(Swift.max(shutterAngleDegrees, 11.25), 360.0)
         whiteBalanceKelvin = Self.clamp(whiteBalanceKelvin, min: Self.minKelvin, max: Self.maxKelvin)
         whiteBalanceTint = Self.clamp(whiteBalanceTint, min: Self.minTint, max: Self.maxTint)
         focusPosition = Self.clamp(focusPosition, min: Self.minFocus, max: Self.maxFocus)

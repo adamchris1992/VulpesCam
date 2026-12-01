@@ -9,10 +9,12 @@ private final class CaptureSessionHolder: @unchecked Sendable {
     let session = AVCaptureSession()
     let sessionQueue = DispatchQueue(label: "com.vulpescam.session", qos: .userInitiated)
     let videoOutputQueue = DispatchQueue(label: "com.vulpescam.videoOutput", qos: .userInteractive)
+    let audioOutputQueue = DispatchQueue(label: "com.vulpescam.audioOutput", qos: .userInteractive)
 
     var videoInput: AVCaptureDeviceInput?
     var audioInput: AVCaptureDeviceInput?
     let videoDataOutput = AVCaptureVideoDataOutput()
+    let audioDataOutput = AVCaptureAudioDataOutput()
     let photoOutput = AVCapturePhotoOutput()
     let movieOutput = AVCaptureMovieFileOutput()
     var viewfinderRenderer: MetalViewfinderRenderer?
@@ -22,48 +24,98 @@ private final class CaptureSessionHolder: @unchecked Sendable {
 }
 
 /// Core AVFoundation sensor engine for VulpesCam.
-/// Implements preview-first Deferred Start (<300ms cold-start target),
-/// explicit physical lens switching with Macro Auto/On/Off, pinch-to-zoom,
-/// full manual exposure/WB/focus, HEIF/JPEG/ProRAW 12&48MP photo capture,
-/// and 4K HEVC/ProRes video recording.
+/// Stage 1 + Stage 2: Preview-first Deferred Start (<300ms), physical lens switching,
+/// Macro Auto/On/Off, manual exposure/WB/focus, hardware metered EV offset,
+/// live RGB histogram, 2x/4x focus loupe, split AF/AE reticle, flash modes,
+/// two-stage shutter, cinema FPS/180° shutter angle/timecode, stereo audio metering,
+/// storage countdown, and Stealth Orientation Lock.
 @MainActor
 final class CameraEngine: NSObject, ObservableObject {
-    // MARK: - Published State
+    // MARK: - Published State (Photo & Shared)
 
     @Published var selectedLens: LensOption = .wide24
     @Published var macroMode: MacroMode = .auto
     @Published var exposure: ExposureSettings = ExposureSettings()
     @Published var captureFormat: CaptureFormat = .heif
+    @Published var photoFormatKind: PhotoFormatKind = .heif
+    @Published var photoResolution: PhotoResolution = .mp12
+    @Published var flashMode: FlashMode = .auto
     @Published private(set) var displayZoomFactor: CGFloat = 1.0
 
     @Published private(set) var isSessionRunning: Bool = false
     @Published private(set) var isRecordingVideo: Bool = false
     @Published private(set) var isBulbCapturing: Bool = false
     @Published private(set) var bulbElapsedSeconds: Double = 0.0
+    @Published private(set) var isHalfPressLocked: Bool = false
+
+    // Live Sensor & Viewfinder Telemetry
+    @Published private(set) var meteredExposureOffset: Float = 0.0
+    @Published private(set) var histogram: RGBHistogramData = .empty
+    @Published private(set) var focusLoupeImage: CGImage?
+    @Published var isFocusLoupeActive: Bool = false
+    @Published var focusLoupeZoom: CGFloat = 2.0
+
+    // AF/AE Reticle (normalized 0..1 in view coordinates)
+    @Published var focusPoint: CGPoint?
+    @Published var exposurePoint: CGPoint?
+    @Published var isSplitReticle: Bool = false
+
+    // Thumbnail Well
+    @Published private(set) var lastCapturedThumbnail: UIImage?
+
+    // Hardware Capabilities
     @Published private(set) var availableLenses: [LensOption] = LensOption.allCases
     @Published private(set) var supportsProRAW: Bool = false
+    @Published private(set) var supportsBayerRAW: Bool = false
+    @Published private(set) var supports24MP: Bool = false
     @Published private(set) var supports48MP: Bool = false
     @Published private(set) var supportsProRes: Bool = false
+    @Published private(set) var hasFlash: Bool = true
+
+    // Cinema Video State
+    @Published var videoFrameRate: VideoFrameRate = .fps24
+    @Published var videoCodecPreset: VideoCodecPreset = .hevc10Bit
+    @Published var timecodeMode: TimecodeMode = .runRecord
+    @Published private(set) var timecodeString: String = "00:00:00:00"
+    @Published private(set) var storageCountdown: String = "--:--:--"
+    @Published var stealthOrientationLock: Bool = false
+
     @Published var statusMessage: String?
     @Published var errorMessage: String?
 
-    // MARK: - Metal Viewfinder
+    // MARK: - Subservices
+
+    let audioMonitor = AudioMonitorService()
+    let tentacleSync = TentacleSyncService()
 
     var viewfinderRenderer: MetalViewfinderRenderer? {
         hardware.viewfinderRenderer
     }
 
-    // MARK: - AVFoundation Pipeline
+    // MARK: - Private Pipeline
 
     private let hardware = CaptureSessionHolder()
     private let photoLibraryService = PhotoLibraryService()
     private var bulbTimer: Timer?
     private var bulbStartTimestamp: CFAbsoluteTime = 0
+    private var telemetryTimer: Timer?
+    private var recordingStartTimestamp: CFAbsoluteTime?
     private var activePhotoDelegates: [Int64: PhotoCaptureCoordinator] = [:]
 
     override init() {
         super.init()
-        hardware.viewfinderRenderer = MetalViewfinderRenderer()
+        let renderer = MetalViewfinderRenderer()
+        renderer?.onHistogramUpdate = { [weak self] data in
+            Task { @MainActor [weak self] in
+                self?.histogram = data
+            }
+        }
+        renderer?.onFocusLoupeUpdate = { [weak self] cgImage in
+            Task { @MainActor [weak self] in
+                self?.focusLoupeImage = cgImage
+            }
+        }
+        hardware.viewfinderRenderer = renderer
     }
 
     // MARK: - Lifecycle & Cold-Start Pipeline
@@ -82,11 +134,20 @@ final class CameraEngine: NSObject, ObservableObject {
                 return
             }
 
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+            }
+
+            audioMonitor.refreshAudioInputs()
             configureAndStartSession()
+            startTelemetryTimer()
         }
     }
 
     func stop() {
+        telemetryTimer?.invalidate()
+        telemetryTimer = nil
+        tentacleSync.stopScanning()
         let hw = hardware
         hw.sessionQueue.async {
             if hw.session.isRunning {
@@ -95,6 +156,65 @@ final class CameraEngine: NSObject, ObservableObject {
             Task { @MainActor [weak self] in
                 self?.isSessionRunning = false
             }
+        }
+    }
+
+    private func startTelemetryTimer() {
+        telemetryTimer?.invalidate()
+        var tickCount = 0
+        telemetryTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 12.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                tickCount += 1
+                self.pollSensorMeter()
+                self.updateTimecode()
+                if tickCount % 24 == 0 {
+                    self.updateStorageCountdown()
+                }
+            }
+        }
+        updateStorageCountdown()
+    }
+
+    private func pollSensorMeter() {
+        let hw = hardware
+        hw.sessionQueue.async { [weak self] in
+            guard let device = hw.videoInput?.device else { return }
+            let offset = min(max(device.exposureTargetOffset, -3.0), 3.0)
+            Task { @MainActor [weak self] in
+                self?.meteredExposureOffset = offset
+            }
+        }
+    }
+
+    private func updateTimecode() {
+        let fps = videoFrameRate.rawValue
+        switch timecodeMode {
+        case .runRecord:
+            if isRecordingVideo, let start = recordingStartTimestamp {
+                let elapsed = CFAbsoluteTimeGetCurrent() - start
+                timecodeString = CinemaTelemetryFormatter.formatTimecode(seconds: elapsed, fps: fps)
+            } else if !isRecordingVideo {
+                timecodeString = "00:00:00:00"
+            }
+        case .timeOfDay:
+            timecodeString = CinemaTelemetryFormatter.formatTimeOfDay(fps: fps)
+        case .tentacleSync:
+            if let synced = tentacleSync.syncedTimecode {
+                timecodeString = synced
+            } else {
+                timecodeString = CinemaTelemetryFormatter.formatTimeOfDay(fps: fps)
+            }
+        }
+    }
+
+    func updateStorageCountdown() {
+        let fps = videoFrameRate.rawValue
+        let bps = videoCodecPreset.estimatedBytesPerSecond(fps: fps)
+        let homeURL = URL(fileURLWithPath: NSHomeDirectory())
+        if let values = try? homeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let bytes = values.volumeAvailableCapacityForImportantUsage {
+            storageCountdown = CinemaTelemetryFormatter.formatStorageCountdown(availableBytes: bytes, bytesPerSecond: bps)
         }
     }
 
@@ -112,7 +232,6 @@ final class CameraEngine: NSObject, ObservableObject {
                 hw.session.beginConfiguration()
                 hw.session.sessionPreset = initialFormat.isVideo ? .hd4K3840x2160 : .photo
 
-                // 1. Primary video input + preview-critical VideoDataOutput (Deferred Start = false)
                 if let (device, zoom) = Self.resolveDevice(
                     for: initialLens,
                     macroMode: initialMacroMode,
@@ -136,7 +255,6 @@ final class CameraEngine: NSObject, ObservableObject {
                     Self.configurePreviewConnection(on: hw.videoDataOutput)
                 }
 
-                // 2. Secondary outputs with Deferred Start = true for <300ms cold start
                 if hw.session.canAddOutput(hw.photoOutput) {
                     hw.session.addOutput(hw.photoOutput)
                     DeferredStartHelper.configureDeferredStart(on: hw.photoOutput, enabled: true)
@@ -149,6 +267,8 @@ final class CameraEngine: NSObject, ObservableObject {
                     hw.session.addOutput(hw.movieOutput)
                     DeferredStartHelper.configureDeferredStart(on: hw.movieOutput, enabled: true)
                 }
+
+                Self.attachAudioInputAndMeterOutput(to: hw, delegate: self)
 
                 hw.session.commitConfiguration()
                 hw.isConfigured = true
@@ -167,6 +287,25 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    private nonisolated static func attachAudioInputAndMeterOutput(
+        to hw: CaptureSessionHolder,
+        delegate: AVCaptureAudioDataOutputSampleBufferDelegate
+    ) {
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        if hw.audioInput == nil,
+           let mic = AVCaptureDevice.default(for: .audio),
+           let input = try? AVCaptureDeviceInput(device: mic),
+           hw.session.canAddInput(input) {
+            hw.session.addInput(input)
+            hw.audioInput = input
+        }
+        hw.audioDataOutput.setSampleBufferDelegate(delegate, queue: hw.audioOutputQueue)
+        if hw.session.canAddOutput(hw.audioDataOutput) {
+            hw.session.addOutput(hw.audioDataOutput)
+            DeferredStartHelper.configureDeferredStart(on: hw.audioDataOutput, enabled: true)
+        }
+    }
+
     private nonisolated static func configurePreviewConnection(on videoDataOutput: AVCaptureVideoDataOutput) {
         guard let connection = videoDataOutput.connection(with: .video) else { return }
         if connection.isVideoRotationAngleSupported(90) {
@@ -176,18 +315,66 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private nonisolated func refreshCapabilities(from hw: CaptureSessionHolder) {
         let proRAW = hw.photoOutput.isAppleProRAWSupported
-        let max48MP: Bool = {
-            guard let device = hw.videoInput?.device else { return false }
-            return device.activeFormat.supportedMaxPhotoDimensions.contains {
-                Int64($0.width) * Int64($0.height) >= 40_000_000
-            }
-        }()
-        let proRes = hw.movieOutput.availableVideoCodecTypes.contains(.proRes422)
+        let bayerRAW = hw.photoOutput.availableRawPhotoPixelFormatTypes.contains {
+            !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+        }
+        let dims = hw.videoInput?.device.activeFormat.supportedMaxPhotoDimensions ?? []
+        let max24MP = dims.contains {
+            let px = Int64($0.width) * Int64($0.height)
+            return px >= 20_000_000 && px < 40_000_000
+        }
+        let max48MP = dims.contains { Int64($0.width) * Int64($0.height) >= 40_000_000 }
+        let proRes = hw.movieOutput.availableVideoCodecTypes.contains(.proRes422HQ)
+            || hw.movieOutput.availableVideoCodecTypes.contains(.proRes422)
+        let flashAvail = hw.videoInput?.device.hasFlash ?? false
 
         Task { @MainActor [weak self] in
             self?.supportsProRAW = proRAW
+            self?.supportsBayerRAW = bayerRAW
+            self?.supports24MP = max24MP
             self?.supports48MP = max48MP
             self?.supportsProRes = proRes
+            self?.hasFlash = flashAvail
+        }
+    }
+
+    // MARK: - Flash Control
+
+    func cycleFlashMode() {
+        flashMode = flashMode.next()
+        HapticsManager.shared.detent()
+        if captureFormat.isVideo {
+            applyVideoTorchIfNeeded()
+        }
+    }
+
+    private func applyVideoTorchIfNeeded() {
+        let mode = flashMode
+        let hw = hardware
+        hw.sessionQueue.async {
+            guard let device = hw.videoInput?.device, device.hasTorch else { return }
+            do {
+                try device.lockForConfiguration()
+                switch mode {
+                case .on:
+                    if device.isTorchModeSupported(.on) {
+                        try device.setTorchModeOn(level: 0.85)
+                    }
+                case .auto:
+                    if device.isTorchModeSupported(.auto) {
+                        device.torchMode = .auto
+                    } else {
+                        device.torchMode = .off
+                    }
+                case .off:
+                    if device.isTorchModeSupported(.off) {
+                        device.torchMode = .off
+                    }
+                }
+                device.unlockForConfiguration()
+            } catch {
+                // Ignore transient torch lock error
+            }
         }
     }
 
@@ -196,12 +383,14 @@ final class CameraEngine: NSObject, ObservableObject {
     func selectLens(_ lens: LensOption) {
         selectedLens = lens
         displayZoomFactor = Self.displayZoom(for: lens)
+        HapticsManager.shared.detent()
         reconfigureActiveDevice()
     }
 
     func setMacroMode(_ mode: MacroMode) {
         macroMode = mode
         displayZoomFactor = Self.displayZoom(for: selectedLens)
+        HapticsManager.shared.detent()
         reconfigureActiveDevice()
     }
 
@@ -288,8 +477,6 @@ final class CameraEngine: NSObject, ObservableObject {
         macroMode: MacroMode,
         requiresPhysicalForManual: Bool
     ) -> (AVCaptureDevice, CGFloat)? {
-        // Explicit Macro On: lock onto the ultra-wide close-focus lens without lens hopping,
-        // cropping into the sensor to preserve the user's selected framing (e.g. 2.0x at 1x/24mm).
         if macroMode == .on {
             if let ultraWide = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) {
                 let cropZoom: CGFloat = lens == .ultraWide ? 1.0 : (2.0 * lens.wideFallbackZoomFactor)
@@ -297,8 +484,6 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         }
 
-        // Virtual multi-camera devices do NOT support custom manual exposure/ISO;
-        // only use them when macroMode == .auto AND manual sensor controls are off.
         if macroMode == .auto && !requiresPhysicalForManual && lens != .ultraWide {
             if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
                 return (triple, 2.0 * lens.wideFallbackZoomFactor)
@@ -325,11 +510,11 @@ final class CameraEngine: NSObject, ObservableObject {
             device.videoZoomFactor = min(max(zoomFactor, device.minAvailableVideoZoomFactor), maxZoom)
             device.unlockForConfiguration()
         } catch {
-            // Ignore configuration lock failure on transient state
+            // Ignore transient lock error
         }
     }
 
-    // MARK: - Manual Exposure, White Balance & Focus
+    // MARK: - Manual Exposure, White Balance, Focus & Focus Loupe
 
     func updateExposure(_ newExposure: ExposureSettings) {
         var clamped = newExposure
@@ -337,8 +522,6 @@ final class CameraEngine: NSObject, ObservableObject {
         let wasRequiringPhysical = exposure.requiresPhysicalSensor
         exposure = clamped
 
-        // If manual exposure/WB/focus was just toggled while on a virtual multi-camera (Macro: Auto),
-        // switch to the physical sensor first so custom exposure/ISO never crashes.
         if clamped.requiresPhysicalSensor != wasRequiringPhysical && macroMode == .auto {
             reconfigureActiveDevice()
             return
@@ -351,12 +534,50 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    func setFocusLoupe(active: Bool, zoom: CGFloat? = nil) {
+        if let zoom {
+            focusLoupeZoom = zoom
+        }
+        isFocusLoupeActive = active
+        let targetPoint = focusPoint ?? CGPoint(x: 0.5, y: 0.5)
+        hardware.viewfinderRenderer?.setFocusLoupe(
+            enabled: active,
+            zoom: focusLoupeZoom,
+            normalizedPoint: targetPoint
+        )
+    }
+
+    func resetAllToAuto() {
+        var updated = exposure
+        updated.isManualExposure = false
+        updated.isManualWhiteBalance = false
+        updated.isManualFocus = false
+        updated.evBias = 0.0
+        HapticsManager.shared.detent()
+        updateExposure(updated)
+    }
+
+    func resetParameterToAuto(_ param: ManualParameter) {
+        var updated = exposure
+        switch param {
+        case .ev:
+            updated.evBias = 0.0
+        case .shutter, .iso:
+            updated.isManualExposure = false
+        case .wb:
+            updated.isManualWhiteBalance = false
+        case .focus:
+            updated.isManualFocus = false
+        }
+        HapticsManager.shared.detent()
+        updateExposure(updated)
+    }
+
     private nonisolated func applyExposureSettings(_ settings: ExposureSettings, to device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
 
-            // 1. Shutter & ISO (guarded with isExposureModeSupported to prevent NSException crashes)
             if settings.isManualExposure && device.isExposureModeSupported(.custom) {
                 let minDuration = device.activeFormat.minExposureDuration
                 let maxDuration = device.activeFormat.maxExposureDuration
@@ -364,11 +585,16 @@ final class CameraEngine: NSObject, ObservableObject {
                 let clampedDuration = CMTimeClampToRange(requested, range: CMTimeRange(start: minDuration, end: maxDuration))
                 let clampedISO = min(max(settings.iso, device.activeFormat.minISO), device.activeFormat.maxISO)
                 device.setExposureModeCustom(duration: clampedDuration, iso: clampedISO)
-            } else if !settings.isManualExposure && device.isExposureModeSupported(.continuousAutoExposure) {
-                device.exposureMode = .continuousAutoExposure
+            } else {
+                if device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+                let minBias = device.minExposureTargetBias
+                let maxBias = device.maxExposureTargetBias
+                let clampedBias = min(max(settings.evBias, minBias), maxBias)
+                device.setExposureTargetBias(clampedBias)
             }
 
-            // 2. White Balance (Kelvin 2000K-10000K + Tint -150..+150)
             if settings.isManualWhiteBalance && device.isWhiteBalanceModeSupported(.locked) {
                 let tempAndTint = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
                     temperature: settings.whiteBalanceKelvin,
@@ -386,7 +612,6 @@ final class CameraEngine: NSObject, ObservableObject {
                 device.whiteBalanceMode = .continuousAutoWhiteBalance
             }
 
-            // 3. Focus Position (0.0 - 1.0)
             if settings.isManualFocus && device.isLockingFocusWithCustomLensPositionSupported {
                 let pos = min(max(settings.focusPosition, 0.0), 1.0)
                 device.setFocusModeLocked(lensPosition: pos)
@@ -400,7 +625,128 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Capture Format Switching
+    // MARK: - Tap-to-Focus & Split AF/AE Reticle
+
+    func setCombinedFocusAndExposure(at normalizedPoint: CGPoint) {
+        let clamped = CGPoint(
+            x: min(max(normalizedPoint.x, 0.02), 0.98),
+            y: min(max(normalizedPoint.y, 0.02), 0.98)
+        )
+        focusPoint = clamped
+        exposurePoint = clamped
+        isSplitReticle = false
+        HapticsManager.shared.tick()
+
+        applyPointOfInterest(focus: clamped, exposure: clamped)
+    }
+
+    func setSplitFocusPoint(_ normalizedPoint: CGPoint) {
+        let clamped = CGPoint(
+            x: min(max(normalizedPoint.x, 0.02), 0.98),
+            y: min(max(normalizedPoint.y, 0.02), 0.98)
+        )
+        focusPoint = clamped
+        isSplitReticle = true
+        applyPointOfInterest(focus: clamped, exposure: nil)
+    }
+
+    func setSplitExposurePoint(_ normalizedPoint: CGPoint) {
+        let clamped = CGPoint(
+            x: min(max(normalizedPoint.x, 0.02), 0.98),
+            y: min(max(normalizedPoint.y, 0.02), 0.98)
+        )
+        exposurePoint = clamped
+        isSplitReticle = true
+        applyPointOfInterest(focus: nil, exposure: clamped)
+    }
+
+    private func applyPointOfInterest(focus: CGPoint?, exposure expPt: CGPoint?) {
+        let hw = hardware
+        let manualFocus = exposure.isManualFocus
+        let manualExp = exposure.isManualExposure
+
+        hw.sessionQueue.async {
+            guard let device = hw.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if let focus, !manualFocus, device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = focus
+                    if device.isFocusModeSupported(.continuousAutoFocus) {
+                        device.focusMode = .continuousAutoFocus
+                    }
+                }
+                if let expPt, !manualExp, device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = expPt
+                    if device.isExposureModeSupported(.continuousAutoExposure) {
+                        device.exposureMode = .continuousAutoExposure
+                    }
+                }
+                device.unlockForConfiguration()
+            } catch {
+                // Ignore transient lock failure
+            }
+        }
+    }
+
+    // MARK: - Two-Stage Shutter
+
+    func beginShutterHalfPress() {
+        guard !captureFormat.isVideo, !isHalfPressLocked else { return }
+        isHalfPressLocked = true
+        HapticsManager.shared.shutterHalfPress()
+
+        let hw = hardware
+        hw.sessionQueue.async {
+            guard let device = hw.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusModeSupported(.locked) {
+                    device.focusMode = .locked
+                }
+                if device.isExposureModeSupported(.locked) {
+                    device.exposureMode = .locked
+                }
+                device.unlockForConfiguration()
+            } catch {}
+        }
+    }
+
+    func completeShutterPress() {
+        let wasLocked = isHalfPressLocked
+        isHalfPressLocked = false
+        HapticsManager.shared.shutterRelease()
+        handleShutterTap()
+
+        if wasLocked {
+            let currentExp = exposure
+            let hw = hardware
+            hw.sessionQueue.async { [weak self] in
+                guard let self, let device = hw.videoInput?.device else { return }
+                self.applyExposureSettings(currentExp, to: device)
+            }
+        }
+    }
+
+    // MARK: - Format & Cinema Mode Switching
+
+    func selectPhotoFormat(_ kind: PhotoFormatKind) {
+        photoFormatKind = kind
+        HapticsManager.shared.detent()
+        switch kind {
+        case .heif:
+            selectCaptureFormat(.heif)
+        case .proRAW, .p0RAW, .rawPlusHEIF:
+            selectCaptureFormat(photoResolution == .mp48 ? .proRAW48 : .proRAW12)
+        }
+    }
+
+    func selectPhotoResolution(_ res: PhotoResolution) {
+        photoResolution = res
+        HapticsManager.shared.detent()
+        if photoFormatKind.includesRAW {
+            selectCaptureFormat(res == .mp48 ? .proRAW48 : .proRAW12)
+        }
+    }
 
     func selectCaptureFormat(_ format: CaptureFormat) {
         let previousMode = captureFormat.mode
@@ -423,12 +769,68 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func setCaptureMode(_ mode: CaptureMode) {
         guard mode != captureFormat.mode else { return }
+        HapticsManager.shared.detent()
         switch mode {
         case .photo:
-            selectCaptureFormat(.heif)
+            selectPhotoFormat(photoFormatKind)
         case .video:
+            selectCaptureFormat(videoCodecPreset == .proRes422HQ || videoCodecPreset == .proResRAW ? .video4KProRes : .video4KHEVC)
+        }
+    }
+
+    func setVideoFrameRate(_ fps: VideoFrameRate) {
+        videoFrameRate = fps
+        HapticsManager.shared.detent()
+
+        if exposure.isShutterAngleLocked {
+            var updated = exposure
+            updated.isManualExposure = true
+            updated.shutterSpeed = ShutterSpeed.fromShutterAngle(updated.shutterAngleDegrees, fps: fps.rawValue)
+            updateExposure(updated)
+        }
+
+        let hw = hardware
+        hw.sessionQueue.async {
+            guard let device = hw.videoInput?.device else { return }
+            let targetDuration = CMTime(value: 1, timescale: CMTimeScale(fps.rawValue.rounded()))
+            let isSupported = device.activeFormat.videoSupportedFrameRateRanges.contains { range in
+                fps.rawValue >= range.minFrameRate && fps.rawValue <= range.maxFrameRate
+            }
+            guard isSupported else { return }
+            do {
+                try device.lockForConfiguration()
+                device.activeVideoMinFrameDuration = targetDuration
+                device.activeVideoMaxFrameDuration = targetDuration
+                device.unlockForConfiguration()
+            } catch {}
+        }
+        updateStorageCountdown()
+    }
+
+    func setVideoCodecPreset(_ preset: VideoCodecPreset) {
+        videoCodecPreset = preset
+        HapticsManager.shared.detent()
+        if preset == .proRes422HQ || preset == .proResRAW {
+            selectCaptureFormat(.video4KProRes)
+        } else {
             selectCaptureFormat(.video4KHEVC)
         }
+        updateStorageCountdown()
+    }
+
+    func setTimecodeMode(_ mode: TimecodeMode) {
+        timecodeMode = mode
+        HapticsManager.shared.detent()
+        if mode == .tentacleSync {
+            tentacleSync.startScanning()
+        } else {
+            tentacleSync.stopScanning()
+        }
+    }
+
+    func toggleStealthOrientationLock() {
+        stealthOrientationLock.toggle()
+        HapticsManager.shared.detent()
     }
 
     // MARK: - Photo & Bulb Capture
@@ -475,29 +877,43 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     func capturePhoto() {
-        let format = captureFormat
+        let formatKind = photoFormatKind
+        let resolution = photoResolution
+        let currentFlash = flashMode
         let hw = hardware
 
         hw.sessionQueue.async { [weak self] in
             guard let self else { return }
-            let settings = Self.buildPhotoSettings(for: format, hw: hw)
+            let settings = Self.buildPhotoSettings(
+                for: formatKind,
+                resolution: resolution,
+                flashMode: currentFlash,
+                hw: hw
+            )
             let settingsID = settings.uniqueID
+            let isRAW = formatKind.includesRAW
             let coordinator = PhotoCaptureCoordinator(
-                isRAW: format.isProRAW,
+                isRAW: isRAW,
                 onComplete: { [weak self] result in
                     Task { @MainActor [weak self] in
                         self?.activePhotoDelegates.removeValue(forKey: settingsID)
                     }
                     switch result {
                     case .success(let payload):
+                        if let thumbSource = payload.alternateData ?? Optional(payload.primaryData),
+                           let uiImage = UIImage(data: thumbSource) {
+                            await MainActor.run {
+                                self?.lastCapturedThumbnail = uiImage
+                            }
+                        }
                         do {
                             try await self?.photoLibraryService.savePhoto(
                                 primaryData: payload.primaryData,
-                                isRAW: format.isProRAW,
+                                isRAW: isRAW,
                                 alternateProcessedData: payload.alternateData
                             )
                             await MainActor.run {
-                                self?.statusMessage = "Saved \(format.rawValue) to Photos"
+                                self?.statusMessage = "Saved \(formatKind.rawValue) \(resolution.label)"
                             }
                         } catch {
                             await MainActor.run {
@@ -519,30 +935,56 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private nonisolated static func buildPhotoSettings(for format: CaptureFormat, hw: CaptureSessionHolder) -> AVCapturePhotoSettings {
-        if format.isProRAW,
-           hw.photoOutput.isAppleProRAWSupported,
-           let rawFormat = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
-               AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
-           }) {
-            let processedCodec: AVVideoCodecType = hw.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
-            let settings = AVCapturePhotoSettings(
-                rawPixelFormatType: rawFormat,
-                processedFormat: [AVVideoCodecKey: processedCodec]
-            )
-            configurePhotoDimensions(on: settings, targetMP: format.targetPhotoMegapixels, hw: hw)
-            return settings
+    private nonisolated static func buildPhotoSettings(
+        for formatKind: PhotoFormatKind,
+        resolution: PhotoResolution,
+        flashMode: FlashMode,
+        hw: CaptureSessionHolder
+    ) -> AVCapturePhotoSettings {
+        let processedCodec: AVVideoCodecType = hw.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
+        let settings: AVCapturePhotoSettings
+
+        switch formatKind {
+        case .proRAW:
+            if hw.photoOutput.isAppleProRAWSupported,
+               let rawFormat = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                   AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+               }) {
+                settings = AVCapturePhotoSettings(
+                    rawPixelFormatType: rawFormat,
+                    processedFormat: [AVVideoCodecKey: processedCodec]
+                )
+            } else {
+                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: processedCodec])
+            }
+        case .p0RAW, .rawPlusHEIF:
+            if let bayerRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+            }) {
+                settings = AVCapturePhotoSettings(
+                    rawPixelFormatType: bayerRaw,
+                    processedFormat: formatKind == .rawPlusHEIF ? [AVVideoCodecKey: processedCodec] : nil
+                )
+            } else if hw.photoOutput.isAppleProRAWSupported,
+                      let proRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                          AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+                      }) {
+                settings = AVCapturePhotoSettings(
+                    rawPixelFormatType: proRaw,
+                    processedFormat: [AVVideoCodecKey: processedCodec]
+                )
+            } else {
+                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: processedCodec])
+            }
+        case .heif:
+            settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: processedCodec])
         }
 
-        let codec: AVVideoCodecType
-        if format == .jpeg {
-            codec = .jpeg
-        } else {
-            codec = hw.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
+        if hw.photoOutput.supportedFlashModes.contains(flashMode.avFlashMode) {
+            settings.flashMode = flashMode.avFlashMode
         }
 
-        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
-        configurePhotoDimensions(on: settings, targetMP: nil, hw: hw)
+        configurePhotoDimensions(on: settings, targetMP: resolution.rawValue, hw: hw)
         return settings
     }
 
@@ -558,9 +1000,15 @@ final class CameraEngine: NSObject, ObservableObject {
         if targetMP == 48,
            let max48 = supported.max(by: { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }) {
             settings.maxPhotoDimensions = max48
+        } else if targetMP == 24,
+                  let dim24 = supported.first(where: {
+                      let pixels = Int64($0.width) * Int64($0.height)
+                      return pixels >= 20_000_000 && pixels < 40_000_000
+                  }) {
+            settings.maxPhotoDimensions = dim24
         } else if let dim12 = supported.first(where: {
             let pixels = Int64($0.width) * Int64($0.height)
-            return pixels >= 11_000_000 && pixels <= 14_000_000
+            return pixels >= 11_000_000 && pixels <= 15_000_000
         }) {
             settings.maxPhotoDimensions = dim12
         } else {
@@ -572,6 +1020,8 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func toggleVideoRecording() {
         let hw = hardware
+        HapticsManager.shared.recordToggle()
+
         if isRecordingVideo {
             hw.sessionQueue.async {
                 hw.movieOutput.stopRecording()
@@ -579,18 +1029,20 @@ final class CameraEngine: NSObject, ObservableObject {
             return
         }
 
-        let format = captureFormat
+        let preset = videoCodecPreset
+        let stealth = stealthOrientationLock
         hw.sessionQueue.async { [weak self] in
             guard let self else { return }
-            Self.attachAudioInputIfPossible(to: hw)
+            Self.attachAudioInputAndMeterOutput(to: hw, delegate: self)
 
             if let connection = hw.movieOutput.connection(with: .video) {
-                let desiredCodec = format.videoCodec ?? .hevc
+                let desiredCodec = preset.avCodec
                 let availableCodecs = hw.movieOutput.availableVideoCodecTypes
                 let chosenCodec = availableCodecs.contains(desiredCodec) ? desiredCodec : .hevc
                 hw.movieOutput.setOutputSettings([AVVideoCodecKey: chosenCodec], for: connection)
-                if connection.isVideoRotationAngleSupported(90) {
-                    connection.videoRotationAngle = 90
+                let targetAngle: CGFloat = stealth ? 0 : 90
+                if connection.isVideoRotationAngleSupported(targetAngle) {
+                    connection.videoRotationAngle = targetAngle
                 }
             }
 
@@ -601,34 +1053,25 @@ final class CameraEngine: NSObject, ObservableObject {
             hw.movieOutput.startRecording(to: tempURL, recordingDelegate: self)
             Task { @MainActor [weak self] in
                 self?.isRecordingVideo = true
-                self?.statusMessage = "Recording \(format.rawValue)..."
+                self?.recordingStartTimestamp = CFAbsoluteTimeGetCurrent()
+                self?.statusMessage = "Recording \(preset.shortLabel)..."
             }
         }
     }
-
-    private nonisolated static func attachAudioInputIfPossible(to hw: CaptureSessionHolder) {
-        guard hw.audioInput == nil,
-              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-              let mic = AVCaptureDevice.default(for: .audio),
-              let input = try? AVCaptureDeviceInput(device: mic),
-              hw.session.canAddInput(input) else {
-            return
-        }
-        hw.session.beginConfiguration()
-        hw.session.addInput(input)
-        hw.audioInput = input
-        hw.session.commitConfiguration()
-    }
 }
 
-// MARK: - AVCaptureVideoDataOutputSampleBufferDelegate
+// MARK: - AVCaptureVideoDataOutputSampleBufferDelegate & Audio SampleBufferDelegate
 
-extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
+extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     nonisolated func captureOutput(
         _ output: AVCaptureOutput,
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
+        if output is AVCaptureAudioDataOutput {
+            audioMonitor.processAudioSampleBuffer(sampleBuffer)
+            return
+        }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         hardware.viewfinderRenderer?.updateFrame(pixelBuffer)
     }
@@ -643,9 +1086,14 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
         from connections: [AVCaptureConnection],
         error: Error?
     ) {
+        let thumb = Self.generateVideoThumbnail(for: outputFileURL)
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.isRecordingVideo = false
+            self.recordingStartTimestamp = nil
+            if let thumb {
+                self.lastCapturedThumbnail = thumb
+            }
             if let error {
                 self.errorMessage = "Video recording failed: \(error.localizedDescription)"
                 return
@@ -653,11 +1101,20 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
 
             do {
                 try await self.photoLibraryService.saveVideo(at: outputFileURL)
-                self.statusMessage = "Saved \(self.captureFormat.rawValue) to Photos"
+                self.statusMessage = "Saved \(self.videoCodecPreset.shortLabel) to Photos"
             } catch {
                 self.errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private nonisolated static func generateVideoThumbnail(for url: URL) -> UIImage? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 160, height: 160)
+        guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 }
 
