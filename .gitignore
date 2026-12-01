@@ -9,5 +9,13 @@ build/
 *.dSYM.zip
 *.dSYM
 
+# Signing assets
+*.key
+*.cer
+*.csr
+*.pem
+*.p12
+*.mobileprovision
+
 # Local conversation log (kept local, or remove from gitignore if you want it tracked)
 conversation_history.txt
