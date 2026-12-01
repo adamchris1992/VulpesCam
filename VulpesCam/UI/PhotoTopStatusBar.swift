@@ -13,34 +13,19 @@ struct PhotoTopStatusBar: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                // Left Group: Compact Format · Resolution Selector Pill
+                // Left Group: Compact Format · Resolution Selector Pill (Simplified on Front Camera)
                 if engine.isFrontCamera {
-                    Menu {
-                        ForEach([PhotoFormatKind.heif, .jpeg]) { kind in
-                            Button {
-                                engine.selectPhotoFormat(kind)
-                            } label: {
-                                HStack {
-                                    Text(kind.rawValue)
-                                    if engine.photoFormatKind == kind {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(engine.photoFormatKind.rawValue)
-                            .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .frame(height: VulpesMetrics.pillHeight)
-                            .background(Color.vulpesHUD)
-                            .foregroundColor(.white)
-                            .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
-                            .clipShape(Capsule())
-                            .rotationEffect(rotationAngle)
-                            .frame(minHeight: VulpesMetrics.minHitTarget)
-                    }
-                    .accessibilityLabel("Front Camera Format")
+                    Text("HEIF")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: VulpesMetrics.pillHeight)
+                        .background(Color.vulpesHUD)
+                        .foregroundColor(.white)
+                        .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
+                        .clipShape(Capsule())
+                        .rotationEffect(rotationAngle)
+                        .frame(minHeight: VulpesMetrics.minHitTarget)
+                        .accessibilityLabel("Front Camera HEIF Format")
                 } else {
                     Menu {
                         Section("Format") {

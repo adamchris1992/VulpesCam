@@ -408,7 +408,12 @@ final class CameraEngine: NSObject, ObservableObject {
     func toggleCameraPosition() {
         cameraPosition = (cameraPosition == .back) ? .front : .back
         displayZoomFactor = cameraPosition == .front ? 1.0 : Self.displayZoom(for: selectedLens)
-        clearFocusAndExposurePoints()
+        focusPoint = nil
+        exposurePoint = nil
+        isSplitReticle = false
+        if cameraPosition == .front && photoFormatKind != .heif {
+            photoFormatKind = .heif
+        }
         reconfigureActiveDevice()
         HapticsManager.shared.detent()
     }
