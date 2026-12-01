@@ -257,13 +257,17 @@ private final class LockedCameraController: NSObject, ObservableObject {
             return
         }
         do {
-            try await PHPhotoLibrary.shared().performChanges {
-                let req = PHAssetCreationRequest.forAsset()
-                req.addResource(with: .photo, data: data, options: nil)
-            }
+            try await Self.writePhotoData(data)
             statusMessage = "Saved"
         } catch {
             statusMessage = "Save failed"
+        }
+    }
+
+    private nonisolated static func writePhotoData(_ data: Data) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            let req = PHAssetCreationRequest.forAsset()
+            req.addResource(with: .photo, data: data, options: nil)
         }
     }
 
