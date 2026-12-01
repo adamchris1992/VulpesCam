@@ -22,125 +22,219 @@ struct VideoCinemaHUD: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            // Top Telemetry Strip
-            topTelemetryStrip
-                .padding(.top, isLandscape ? 14 : 0)
-
-            // Timecode + Storage Countdown + Stealth Orientation Lock Row
-            HStack(spacing: 8) {
-                // Timecode Pill
-                Menu {
-                    ForEach(TimecodeMode.allCases) { mode in
-                        Button {
-                            engine.setTimecodeMode(mode)
-                        } label: {
-                            HStack {
-                                Text(mode.rawValue)
-                                if engine.timecodeMode == mode { Image(systemName: "checkmark") }
-                            }
+        ZStack {
+            if isLandscape {
+                GeometryReader { geo in
+                    let railLength = max(geo.size.height - 250, 300)
+                    let topEdgeX: CGFloat = rotationAngle.degrees > 0 ? (geo.size.width - 46) : 46
+                    VStack(spacing: 6) {
+                        topTelemetryStrip
+                        HStack(spacing: 8) {
+                            timecodeStorageLockRow
+                            audioMeterButton
+                                .frame(width: 140)
                         }
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(engine.isRecordingVideo ? Color.red : Color.vulpesAmber)
-                            .frame(width: 6, height: 6)
-                        Text(engine.timecodeString)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        Text(engine.timecodeMode == .tentacleSync ? tentacleSync.statusLabel : engine.timecodeMode.rawValue)
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.vulpesAmber)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Color.vulpesHUD)
-                    .foregroundColor(.white)
-                    .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
-                    .clipShape(Capsule())
+                    .frame(width: railLength)
+                    .rotationEffect(rotationAngle)
+                    .position(x: topEdgeX, y: max(geo.size.height * 0.36, 170))
+                }
+            }
+
+            VStack(spacing: 8) {
+                if !isLandscape {
+                    // Top Telemetry Strip
+                    topTelemetryStrip
+
+                    // Timecode + Storage Countdown + Stealth Orientation Lock Row
+                    timecodeStorageLockRow
+                        .padding(.horizontal, 12)
                 }
 
-                Spacer(minLength: 4)
+                Spacer()
 
-                // Live Storage Countdown (HH:MM:SS)
-                HStack(spacing: 4) {
-                    Image(systemName: "internaldrive")
-                        .font(.system(size: 10))
+                // Expandable Audio or ISO/WB Drawer
+                if expandedDrawer == .audio {
+                    audioMixerDrawer
+                } else if expandedDrawer == .isoWB {
+                    isoAndWBDrawer
+                }
+
+                if !isLandscape {
+                    audioMeterButton
+                        .padding(.horizontal, 12)
+                }
+
+                // Lens Switcher Row (Back camera only)
+                if !engine.isFrontCamera {
+                    LensSelectorBar(
+                        selectedLens: engine.selectedLens,
+                        displayZoomFactor: engine.displayZoomFactor,
+                        macroMode: engine.macroMode,
+                        rotationAngle: rotationAngle,
+                        onSelectLens: { engine.selectLens($0) },
+                        onSelectMacroMode: { engine.setMacroMode($0) }
+                    )
+                }
+
+                // PHOTO / VIDEO Mode Switch
+                CaptureFormatBar(
+                    selectedMode: engine.captureFormat.mode,
+                    rotationAngle: rotationAngle,
+                    onSelectMode: { engine.setCaptureMode($0) }
+                )
+
+                // Bottom Action Row: EXP | Record Button | Selfie + Gallery
+                bottomThumbControls
+                    .padding(.top, 2)
+            }
+        }
+    }
+
+    private var timecodeStorageLockRow: some View {
+        HStack(spacing: 8) {
+            // Timecode Pill
+            Menu {
+                ForEach(TimecodeMode.allCases) { mode in
+                    Button {
+                        engine.setTimecodeMode(mode)
+                    } label: {
+                        HStack {
+                            Text(mode.rawValue)
+                            if engine.timecodeMode == mode { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(engine.isRecordingVideo ? Color.red : Color.vulpesAmber)
+                        .frame(width: 6, height: 6)
+                    Text(engine.timecodeString)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    Text(engine.timecodeMode == .tentacleSync ? tentacleSync.statusLabel : engine.timecodeMode.rawValue)
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundColor(.vulpesAmber)
-                    Text(engine.storageCountdown)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.vulpesHUD)
+                .foregroundColor(.white)
+                .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
+                .clipShape(Capsule())
+            }
+
+            Spacer(minLength: 4)
+
+            // Live Storage Countdown (HH:MM:SS)
+            HStack(spacing: 4) {
+                Image(systemName: "internaldrive")
+                    .font(.system(size: 10))
+                    .foregroundColor(.vulpesAmber)
+                Text(engine.storageCountdown)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.vulpesHUD)
+            .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
+            .clipShape(Capsule())
+
+            // Stealth Orientation Lock (16:9 Horizontal while holding phone vertically)
+            Button {
+                engine.toggleStealthOrientationLock()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: engine.stealthOrientationLock ? "rectangle.fill" : "rectangle")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("16:9 LOCK")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.vulpesHUD)
+                .background(engine.stealthOrientationLock ? Color.vulpesAmber : Color.vulpesHUD)
+                .foregroundColor(engine.stealthOrientationLock ? .black : .white)
                 .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
                 .clipShape(Capsule())
-
-                // Stealth Orientation Lock (16:9 Horizontal while holding phone vertically)
-                Button {
-                    engine.toggleStealthOrientationLock()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: engine.stealthOrientationLock ? "rectangle.fill" : "rectangle")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("16:9 LOCK")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(engine.stealthOrientationLock ? Color.vulpesAmber : Color.vulpesHUD)
-                    .foregroundColor(engine.stealthOrientationLock ? .black : .white)
-                    .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
-                    .clipShape(Capsule())
-                }
             }
-            .padding(.horizontal, 12)
+        }
+    }
 
-            Spacer()
-
-            // Expandable Audio or ISO/WB Drawer
-            if expandedDrawer == .audio {
-                audioMixerDrawer
-            } else if expandedDrawer == .isoWB {
-                isoAndWBDrawer
+    private var audioMeterButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                expandedDrawer = (expandedDrawer == .audio) ? nil : .audio
             }
+            HapticsManager.shared.tick()
+        } label: {
+            StereoAudioMeterView(
+                leftDB: audioMonitor.leftDB,
+                rightDB: audioMonitor.rightDB,
+                leftPeak: audioMonitor.leftPeakDB,
+                rightPeak: audioMonitor.rightPeakDB
+            )
+        }
+    }
 
-            // Dual Stereo PPM/VU Audio Meter Bar (Tap to open mic source & gain)
+    private var bottomThumbControls: some View {
+        HStack(alignment: .bottom) {
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
-                    expandedDrawer = (expandedDrawer == .audio) ? nil : .audio
+                    expandedDrawer = (expandedDrawer == .isoWB) ? nil : .isoWB
                 }
                 HapticsManager.shared.tick()
             } label: {
-                StereoAudioMeterView(
-                    leftDB: audioMonitor.leftDB,
-                    rightDB: audioMonitor.rightDB,
-                    leftPeak: audioMonitor.leftPeakDB,
-                    rightPeak: audioMonitor.rightPeakDB
-                )
+                VStack(spacing: 2) {
+                    Image(systemName: "dial.high")
+                        .font(.system(size: 20))
+                    Text("EXP")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                }
+                .foregroundColor(expandedDrawer == .isoWB ? .vulpesAmber : .white)
+                .frame(width: 50, height: 50)
+                .rotationEffect(rotationAngle)
             }
-            .padding(.horizontal, 12)
 
-            // Lens Switcher Row
-            LensSelectorBar(
-                selectedLens: engine.selectedLens,
-                displayZoomFactor: engine.displayZoomFactor,
-                macroMode: engine.macroMode,
-                rotationAngle: rotationAngle,
-                onSelectLens: { engine.selectLens($0) },
-                onSelectMacroMode: { engine.setMacroMode($0) }
-            )
+            Spacer()
 
-            // PHOTO / VIDEO Mode Switch
-            CaptureFormatBar(
-                selectedMode: engine.captureFormat.mode,
-                rotationAngle: rotationAngle,
-                onSelectMode: { engine.setCaptureMode($0) }
-            )
+            // Cinema Record Button
+            Button {
+                engine.toggleVideoRecording()
+            } label: {
+                ZStack {
+                    Circle()
+                        .strokeBorder(Color.white, lineWidth: 3)
+                        .frame(width: 74, height: 74)
+                    RoundedRectangle(cornerRadius: engine.isRecordingVideo ? 6 : 30)
+                        .fill(Color.red)
+                        .frame(
+                            width: engine.isRecordingVideo ? 28 : 58,
+                            height: engine.isRecordingVideo ? 28 : 58
+                        )
+                }
+                .rotationEffect(rotationAngle)
+            }
 
-            // Bottom Action Row: Thumbnail Well | Record Button | Audio/Telemetry
-            HStack(spacing: 42) {
+            Spacer()
+
+            // Bottom-right: Selfie Swap above Gallery Thumbnail Well
+            VStack(spacing: 10) {
+                Button {
+                    engine.toggleCameraPosition()
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath.camera")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(engine.isFrontCamera ? .vulpesAmber : .white)
+                        .frame(width: 40, height: 40)
+                        .background(Color.vulpesHUD)
+                        .overlay(Circle().stroke(engine.isFrontCamera ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
+                        .clipShape(Circle())
+                        .rotationEffect(rotationAngle)
+                        .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
+                }
+                .accessibilityLabel("Switch Front or Back Camera")
+
                 Button {
                     onOpenPhotos()
                 } label: {
@@ -163,44 +257,10 @@ struct VideoCinemaHUD: View {
                     .overlay(Circle().stroke(Color.vulpesBorder, lineWidth: 1.5))
                     .rotationEffect(rotationAngle)
                 }
-
-                // Cinema Record Button
-                Button {
-                    engine.toggleVideoRecording()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(Color.white, lineWidth: 3)
-                            .frame(width: 74, height: 74)
-                        RoundedRectangle(cornerRadius: engine.isRecordingVideo ? 6 : 30)
-                            .fill(Color.red)
-                            .frame(
-                                width: engine.isRecordingVideo ? 28 : 58,
-                                height: engine.isRecordingVideo ? 28 : 58
-                            )
-                    }
-                    .rotationEffect(rotationAngle)
-                }
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        expandedDrawer = (expandedDrawer == .isoWB) ? nil : .isoWB
-                    }
-                    HapticsManager.shared.tick()
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "dial.high")
-                            .font(.system(size: 20))
-                        Text("EXP")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    }
-                    .foregroundColor(expandedDrawer == .isoWB ? .vulpesAmber : .white)
-                    .frame(width: 50, height: 50)
-                    .rotationEffect(rotationAngle)
-                }
+                .accessibilityLabel("Open Apple Photos")
             }
-            .padding(.top, 2)
         }
+        .padding(.horizontal, 28)
     }
 
     private var topTelemetryStrip: some View {
@@ -308,8 +368,6 @@ struct VideoCinemaHUD: View {
         .background(Color.vulpesHUD)
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.vulpesBorder, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 7))
-        .rotationEffect(rotationAngle)
-        .padding(.vertical, isLandscape ? 8 : 0)
     }
 
     private var audioMixerDrawer: some View {

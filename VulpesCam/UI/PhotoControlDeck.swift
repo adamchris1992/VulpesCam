@@ -75,15 +75,17 @@ struct PhotoControlDeck: View {
             .padding(.vertical, isLandscape && engine.exposure.requiresPhysicalSensor ? 10 : 0)
             .padding(.horizontal, VulpesMetrics.horizontalMargin)
 
-            // Lens & Macro Row
-            LensSelectorBar(
-                selectedLens: engine.selectedLens,
-                displayZoomFactor: engine.displayZoomFactor,
-                macroMode: engine.macroMode,
-                rotationAngle: rotationAngle,
-                onSelectLens: { engine.selectLens($0) },
-                onSelectMacroMode: { engine.setMacroMode($0) }
-            )
+            // Lens & Macro Row (Back camera only)
+            if !engine.isFrontCamera {
+                LensSelectorBar(
+                    selectedLens: engine.selectedLens,
+                    displayZoomFactor: engine.displayZoomFactor,
+                    macroMode: engine.macroMode,
+                    rotationAngle: rotationAngle,
+                    onSelectLens: { engine.selectLens($0) },
+                    onSelectMacroMode: { engine.setMacroMode($0) }
+                )
+            }
 
             // PHOTO / VIDEO Mode Switcher
             CaptureFormatBar(
@@ -92,8 +94,8 @@ struct PhotoControlDeck: View {
                 onSelectMode: { engine.setCaptureMode($0) }
             )
 
-            // Primary Shutter Row (Bottom-left: RESET | Center: Shutter | Bottom-right: Gallery)
-            HStack {
+            // Primary Shutter Row (Bottom-left: RESET | Center: Shutter | Bottom-right: Selfie + Gallery)
+            HStack(alignment: .bottom) {
                 // Bottom-left: Reset / AF-AE Lock Indicator
                 Button {
                     engine.resetAllToAuto()
@@ -119,31 +121,48 @@ struct PhotoControlDeck: View {
 
                 Spacer()
 
-                // Bottom-right: Gallery Thumbnail Well
-                Button {
-                    onOpenPhotos()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(Color.vulpesHUD)
-                            .frame(width: 46, height: 46)
-                        if let thumb = engine.lastCapturedThumbnail {
-                            Image(uiImage: thumb)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 44, height: 44)
-                                .clipShape(Circle())
-                        } else {
-                            Image(systemName: "photo.on.rectangle")
-                                .font(.system(size: 16))
-                                .foregroundColor(.white.opacity(0.8))
-                        }
+                // Bottom-right: Selfie Swap above Gallery Thumbnail Well
+                VStack(spacing: 10) {
+                    Button {
+                        engine.toggleCameraPosition()
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath.camera")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(engine.isFrontCamera ? .vulpesAmber : .white)
+                            .frame(width: 40, height: 40)
+                            .background(Color.vulpesHUD)
+                            .overlay(Circle().stroke(engine.isFrontCamera ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
+                            .clipShape(Circle())
+                            .rotationEffect(rotationAngle)
+                            .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                     }
-                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
-                    .rotationEffect(rotationAngle)
-                    .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
+                    .accessibilityLabel("Switch Front or Back Camera")
+
+                    Button {
+                        onOpenPhotos()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(Color.vulpesHUD)
+                                .frame(width: 46, height: 46)
+                            if let thumb = engine.lastCapturedThumbnail {
+                                Image(uiImage: thumb)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(Circle())
+                            } else {
+                                Image(systemName: "photo.on.rectangle")
+                                    .font(.system(size: 16))
+                                    .foregroundColor(.white.opacity(0.8))
+                            }
+                        }
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                        .rotationEffect(rotationAngle)
+                        .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
+                    }
+                    .accessibilityLabel("Open Apple Photos")
                 }
-                .accessibilityLabel("Open Apple Photos")
             }
             .padding(.horizontal, 28)
             .padding(.top, 2)

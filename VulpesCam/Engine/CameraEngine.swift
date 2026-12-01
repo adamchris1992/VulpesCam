@@ -40,7 +40,10 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var photoFormatKind: PhotoFormatKind = .heif
     @Published var photoResolution: PhotoResolution = .mp12
     @Published var flashMode: FlashMode = .auto
+    @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
     @Published private(set) var displayZoomFactor: CGFloat = 1.0
+
+    var isFrontCamera: Bool { cameraPosition == .front }
 
     @Published private(set) var isSessionRunning: Bool = false
     @Published private(set) var isRecordingVideo: Bool = false
@@ -234,6 +237,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
                 if let (device, zoom) = Self.resolveDevice(
                     for: initialLens,
+                    position: .back,
                     macroMode: initialMacroMode,
                     requiresPhysicalForManual: initialExposure.requiresPhysicalSensor
                 ),
@@ -306,10 +310,17 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private nonisolated static func configurePreviewConnection(on videoDataOutput: AVCaptureVideoDataOutput) {
+    private nonisolated static func configurePreviewConnection(
+        on videoDataOutput: AVCaptureVideoDataOutput,
+        mirrored: Bool = false
+    ) {
         guard let connection = videoDataOutput.connection(with: .video) else { return }
         if connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
+        }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = mirrored
         }
     }
 
@@ -394,6 +405,14 @@ final class CameraEngine: NSObject, ObservableObject {
         reconfigureActiveDevice()
     }
 
+    func toggleCameraPosition() {
+        cameraPosition = (cameraPosition == .back) ? .front : .back
+        displayZoomFactor = cameraPosition == .front ? 1.0 : Self.displayZoom(for: selectedLens)
+        clearFocusAndExposurePoints()
+        reconfigureActiveDevice()
+        HapticsManager.shared.detent()
+    }
+
     func beginPinchZoom() {
         let hw = hardware
         let currentDisplay = displayZoomFactor
@@ -422,6 +441,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private func reconfigureActiveDevice() {
         let lens = selectedLens
+        let position = cameraPosition
         let currentMacro = macroMode
         let currentExposure = exposure
         let hw = hardware
@@ -430,6 +450,7 @@ final class CameraEngine: NSObject, ObservableObject {
             guard let self, hw.isConfigured else { return }
             guard let (targetDevice, zoomFactor) = Self.resolveDevice(
                 for: lens,
+                position: position,
                 macroMode: currentMacro,
                 requiresPhysicalForManual: currentExposure.requiresPhysicalSensor
             ) else {
@@ -451,7 +472,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 } else if let previous = hw.videoInput, hw.session.canAddInput(previous) {
                     hw.session.addInput(previous)
                 }
-                Self.configurePreviewConnection(on: hw.videoDataOutput)
+                Self.configurePreviewConnection(on: hw.videoDataOutput, mirrored: position == .front)
                 hw.session.commitConfiguration()
             }
 
@@ -474,9 +495,31 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private nonisolated static func resolveDevice(
         for lens: LensOption,
+        position: AVCaptureDevice.Position = .back,
         macroMode: MacroMode,
         requiresPhysicalForManual: Bool
     ) -> (AVCaptureDevice, CGFloat)? {
+        if position == .front {
+            if let trueDepth = AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front) {
+                return (trueDepth, 1.0)
+            }
+            if let frontWide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) {
+                return (frontWide, 1.0)
+            }
+            return nil
+        }
+
+        // Force 5x to always use the physical telephoto sensor regardless of lighting
+        if lens == .tele120 {
+            if let tele = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) {
+                return (tele, 1.0)
+            }
+            if let wide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) {
+                return (wide, lens.wideFallbackZoomFactor)
+            }
+            return nil
+        }
+
         if macroMode == .on {
             if let ultraWide = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) {
                 let cropZoom: CGFloat = lens == .ultraWide ? 1.0 : (2.0 * lens.wideFallbackZoomFactor)
@@ -781,6 +824,7 @@ final class CameraEngine: NSObject, ObservableObject {
         guard format.mode != previousMode else { return }
         let hw = hardware
         let lens = selectedLens
+        let position = cameraPosition
         let currentMacro = macroMode
         let currentExposure = exposure
 
@@ -798,12 +842,13 @@ final class CameraEngine: NSObject, ObservableObject {
             // immediately restore the selected lens zoom factor and exposure settings.
             if let (targetDevice, zoomFactor) = Self.resolveDevice(
                 for: lens,
+                position: position,
                 macroMode: currentMacro,
                 requiresPhysicalForManual: currentExposure.requiresPhysicalSensor
             ) {
                 Self.applyZoom(zoomFactor, to: targetDevice)
                 self.applyExposureSettings(currentExposure, to: targetDevice)
-                let restoredDisplay = Self.displayZoom(for: lens)
+                let restoredDisplay = position == .front ? 1.0 : Self.displayZoom(for: lens)
                 Task { @MainActor [weak self] in
                     self?.displayZoomFactor = restoredDisplay
                 }

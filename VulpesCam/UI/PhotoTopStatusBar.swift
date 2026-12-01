@@ -14,9 +14,9 @@ struct PhotoTopStatusBar: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 // Left Group: Compact Format · Resolution Selector Pill
-                Menu {
-                    Section("Format") {
-                        ForEach(PhotoFormatKind.allCases) { kind in
+                if engine.isFrontCamera {
+                    Menu {
+                        ForEach([PhotoFormatKind.heif, .jpeg]) { kind in
                             Button {
                                 engine.selectPhotoFormat(kind)
                             } label: {
@@ -28,55 +28,84 @@ struct PhotoTopStatusBar: View {
                                 }
                             }
                         }
+                    } label: {
+                        Text(engine.photoFormatKind.rawValue)
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 12)
+                            .frame(height: VulpesMetrics.pillHeight)
+                            .background(Color.vulpesHUD)
+                            .foregroundColor(.white)
+                            .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
+                            .clipShape(Capsule())
+                            .rotationEffect(rotationAngle)
+                            .frame(minHeight: VulpesMetrics.minHitTarget)
                     }
-
-                    Section("Resolution") {
-                        ForEach(PhotoResolution.allCases) { res in
-                            Button {
-                                engine.selectPhotoResolution(res)
-                            } label: {
-                                HStack {
-                                    Text(res.label)
-                                    if engine.photoResolution == res {
-                                        Image(systemName: "checkmark")
+                    .accessibilityLabel("Front Camera Format")
+                } else {
+                    Menu {
+                        Section("Format") {
+                            ForEach(PhotoFormatKind.allCases) { kind in
+                                Button {
+                                    engine.selectPhotoFormat(kind)
+                                } label: {
+                                    HStack {
+                                        Text(kind.rawValue)
+                                        if engine.photoFormatKind == kind {
+                                            Image(systemName: "checkmark")
+                                        }
                                     }
                                 }
                             }
-                            .disabled(res == .mp48 && !engine.supports48MP)
                         }
-                    }
-                } label: {
-                    Group {
-                        if isLandscape {
-                            VStack(spacing: 1) {
-                                Text(engine.photoFormatKind.rawValue)
-                                    .font(.system(size: 9, weight: .bold))
-                                Text(engine.photoResolution.label)
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundColor(.vulpesAmber)
+
+                        Section("Resolution") {
+                            ForEach(PhotoResolution.allCases) { res in
+                                Button {
+                                    engine.selectPhotoResolution(res)
+                                } label: {
+                                    HStack {
+                                        Text(res.label)
+                                        if engine.photoResolution == res {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                                .disabled(res == .mp48 && !engine.supports48MP)
                             }
-                            .frame(width: 52, height: 38)
-                        } else {
-                            HStack(spacing: 5) {
-                                Text("\(engine.photoFormatKind.rawValue) · \(engine.photoResolution.label)")
-                                    .font(.system(size: 11, weight: .semibold, design: .default))
-                                    .monospacedDigit()
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(.vulpesMuted)
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: VulpesMetrics.pillHeight)
                         }
+                    } label: {
+                        Group {
+                            if isLandscape {
+                                VStack(spacing: 1) {
+                                    Text(engine.photoFormatKind.rawValue)
+                                        .font(.system(size: 9, weight: .bold))
+                                    Text(engine.photoResolution.label)
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundColor(.vulpesAmber)
+                                }
+                                .frame(width: 52, height: 38)
+                            } else {
+                                HStack(spacing: 5) {
+                                    Text("\(engine.photoFormatKind.rawValue) · \(engine.photoResolution.label)")
+                                        .font(.system(size: 11, weight: .semibold, design: .default))
+                                        .monospacedDigit()
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundColor(.vulpesMuted)
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(height: VulpesMetrics.pillHeight)
+                            }
+                        }
+                        .background(Color.vulpesHUD)
+                        .foregroundColor(.white)
+                        .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
+                        .clipShape(Capsule())
+                        .rotationEffect(rotationAngle)
+                        .frame(minHeight: VulpesMetrics.minHitTarget)
                     }
-                    .background(Color.vulpesHUD)
-                    .foregroundColor(.white)
-                    .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
-                    .clipShape(Capsule())
-                    .rotationEffect(rotationAngle)
-                    .frame(minHeight: VulpesMetrics.minHitTarget)
+                    .accessibilityLabel("Format and Resolution")
                 }
-                .accessibilityLabel("Format and Resolution")
 
                 Spacer(minLength: 4)
 
