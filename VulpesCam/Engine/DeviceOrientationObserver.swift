@@ -29,10 +29,6 @@ final class DeviceOrientationObserver: ObservableObject {
             }
     }
 
-    deinit {
-        cancellable?.cancel()
-    }
-
     /// Angle to rotate UI icons/labels so they appear upright relative to gravity.
     var uiRotationAngle: Angle {
         Self.rotationAngle(for: deviceOrientation)

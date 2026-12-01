@@ -72,7 +72,7 @@ struct PhotoControlDeck: View {
                     Spacer(minLength: 0)
                 }
             }
-            .padding(.vertical, isLandscape && isManual ? 10 : 0)
+            .padding(.vertical, isLandscape && engine.exposure.requiresPhysicalSensor ? 10 : 0)
             .padding(.horizontal, VulpesMetrics.horizontalMargin)
 
             // Lens & Macro Row
