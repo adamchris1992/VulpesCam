@@ -98,6 +98,7 @@ struct MonitoringLabSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .disabled(engine.isFrontCamera)
 
                     HStack {
                         Text("Active LUT")

@@ -357,7 +357,19 @@ final class MetalViewfinderRenderer: NSObject, MTKViewDelegate, @unchecked Senda
     // MARK: - Focus Loupe Crop
 
     private func renderFocusLoupe(from pixelBuffer: CVPixelBuffer, zoom: CGFloat, normalizedPoint: CGPoint) -> CGImage? {
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        frameLock.lock()
+        let currentLUT = activeLUT
+        let desqueeze = monitoring.anamorphicDesqueeze.factor
+        frameLock.unlock()
+
+        var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        if let currentLUT {
+            ciImage = Self.applyColorCube(currentLUT, to: ciImage)
+        }
+        if abs(desqueeze - 1.0) > 0.01 {
+            ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: desqueeze, y: 1.0))
+        }
+
         let extent = ciImage.extent
         let cropFraction = 1.0 / max(zoom, 1.5)
         let cropW = extent.width * cropFraction

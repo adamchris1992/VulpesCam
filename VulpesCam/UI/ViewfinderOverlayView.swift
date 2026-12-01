@@ -6,6 +6,7 @@ import SwiftUI
 struct ViewfinderOverlayView: View {
     @ObservedObject var engine: CameraEngine
     let isHUDHidden: Bool
+    var rotationAngle: Angle = .zero
 
     var body: some View {
         GeometryReader { geo in
@@ -41,6 +42,7 @@ struct ViewfinderOverlayView: View {
                 // 2x / 4x Picture-in-Picture Focus Loupe
                 if engine.isFocusLoupeActive, !isHUDHidden {
                     focusLoupeOverlay
+                        .rotationEffect(rotationAngle)
                         .position(x: geo.size.width - 78, y: 120)
                 }
             }

@@ -269,7 +269,10 @@ struct VideoCinemaHUD: View {
             HStack(spacing: 6) {
                 // FPS Pill
                 Menu {
-                    ForEach(VideoFrameRate.allCases) { fps in
+                    let allowedFPS: [VideoFrameRate] = engine.isFrontCamera
+                        ? [.fps24, .fps30, .fps60]
+                        : VideoFrameRate.allCases
+                    ForEach(allowedFPS) { fps in
                         Button {
                             engine.setVideoFrameRate(fps)
                         } label: {
@@ -330,7 +333,10 @@ struct VideoCinemaHUD: View {
 
                 // CODEC / RES Pill
                 Menu {
-                    ForEach(VideoCodecPreset.allCases) { preset in
+                    let allowedCodecs: [VideoCodecPreset] = engine.isFrontCamera
+                        ? [.hevc10Bit, .openGate43]
+                        : VideoCodecPreset.allCases
+                    ForEach(allowedCodecs) { preset in
                         Button {
                             engine.setVideoCodecPreset(preset)
                         } label: {

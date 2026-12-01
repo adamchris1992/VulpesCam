@@ -417,8 +417,19 @@ final class CameraEngine: NSObject, ObservableObject {
         focusPoint = nil
         exposurePoint = nil
         isSplitReticle = false
-        if cameraPosition == .front && photoFormatKind != .heif {
-            photoFormatKind = .heif
+        if cameraPosition == .front {
+            if photoFormatKind != .heif {
+                photoFormatKind = .heif
+            }
+            if videoFrameRate.rawValue > 60.0 {
+                videoFrameRate = .fps30
+            }
+            if videoCodecPreset == .proRes422HQ || videoCodecPreset == .proResRAW {
+                videoCodecPreset = .hevc10Bit
+            }
+            if monitoring.colorProfile == .appleLog {
+                monitoring.colorProfile = .standard
+            }
         }
         reconfigureActiveDevice()
         HapticsManager.shared.detent()
@@ -811,6 +822,9 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func selectPhotoFormat(_ kind: PhotoFormatKind) {
         photoFormatKind = kind
+        if kind == .p0RAW && photoResolution == .mp24 {
+            photoResolution = .mp12
+        }
         HapticsManager.shared.detent()
         switch kind {
         case .heif:
@@ -1106,7 +1120,7 @@ final class CameraEngine: NSObject, ObservableObject {
             } else {
                 settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: processedCodec])
             }
-        case .p0RAW, .rawPlusHEIF:
+        case .p0RAW:
             if let bayerRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
                 !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
             }) {
@@ -1117,6 +1131,30 @@ final class CameraEngine: NSObject, ObservableObject {
                     processedFormat: [AVVideoCodecKey: processedCodec]
                 )
                 settings.photoQualityPrioritization = .speed
+                if #available(iOS 17.0, *) {
+                    settings.isAutoVirtualDeviceFusionEnabled = false
+                }
+                settings.isAutoRedEyeReductionEnabled = false
+            } else if hw.photoOutput.isAppleProRAWSupported,
+                      let proRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                          AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+                      }) {
+                settings = AVCapturePhotoSettings(
+                    rawPixelFormatType: proRaw,
+                    processedFormat: [AVVideoCodecKey: processedCodec]
+                )
+                settings.photoQualityPrioritization = .speed
+            } else {
+                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: processedCodec])
+            }
+        case .rawPlusHEIF:
+            if let bayerRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+                !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+            }) {
+                settings = AVCapturePhotoSettings(
+                    rawPixelFormatType: bayerRaw,
+                    processedFormat: [AVVideoCodecKey: processedCodec]
+                )
             } else if hw.photoOutput.isAppleProRAWSupported,
                       let proRaw = hw.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
                           AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
@@ -1342,15 +1380,34 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
                 return
             }
 
+            var finalVideoURL = outputFileURL
+            if self.monitoring.lutApplicationMode == .bakeIntoCapture,
+               (self.activeLUT != nil || self.monitoring.halationEnabled || self.monitoring.filmGrainEnabled) {
+                self.statusMessage = "Baking film look..."
+                do {
+                    finalVideoURL = try await VideoLookBaker.bakeLook(
+                        onto: outputFileURL,
+                        lut: self.activeLUT,
+                        halation: self.monitoring.halationEnabled,
+                        grain: self.monitoring.filmGrainEnabled
+                    )
+                } catch {
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+
             if self.externalStorage.isReadyForExternalWrite,
-               let folder = self.externalStorage.externalFolderURL,
-               outputFileURL.path.hasPrefix(folder.path) {
+               let folder = self.externalStorage.externalFolderURL {
+                if !finalVideoURL.path.hasPrefix(folder.path) {
+                    let extDest = ExternalStorageService.makeCaptureURL(in: folder, prefix: "VulpesCam", ext: "mov")
+                    try? FileManager.default.moveItem(at: finalVideoURL, to: extDest)
+                }
                 self.statusMessage = "Saved \(self.videoCodecPreset.shortLabel) to \(self.externalStorage.destinationName)"
                 return
             }
 
             do {
-                try await self.photoLibraryService.saveVideo(at: outputFileURL)
+                try await self.photoLibraryService.saveVideo(at: finalVideoURL)
                 self.statusMessage = "Saved \(self.videoCodecPreset.shortLabel) to Photos"
             } catch {
                 self.errorMessage = error.localizedDescription

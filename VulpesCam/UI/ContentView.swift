@@ -31,7 +31,11 @@ struct ContentView: View {
             .ignoresSafeArea()
 
             // Tap-to-focus / Split AF-AE Reticle / 2x-4x Focus Loupe Overlay
-            ViewfinderOverlayView(engine: engine, isHUDHidden: engine.captureFormat.isVideo && isVideoHUDHidden)
+            ViewfinderOverlayView(
+                engine: engine,
+                isHUDHidden: engine.captureFormat.isVideo && isVideoHUDHidden,
+                rotationAngle: orientationObserver.uiRotationAngle
+            )
                 .gesture(
                     MagnificationGesture()
                         .onChanged { value in

@@ -56,7 +56,10 @@ struct PhotoTopStatusBar: View {
                                         }
                                     }
                                 }
-                                .disabled(res == .mp48 && !engine.supports48MP)
+                                .disabled(
+                                (res == .mp48 && !engine.supports48MP) ||
+                                (res == .mp24 && engine.photoFormatKind == .p0RAW)
+                            )
                             }
                         }
                     } label: {

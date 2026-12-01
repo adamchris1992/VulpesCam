@@ -19,7 +19,7 @@ struct PhotoControlDeck: View {
     private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 7) {
             // Contextual Tick Ruler / Thumb-Wheel (Progressive Disclosure)
             if let param = activeParameter {
                 contextualAdjustmentBar(for: param)
@@ -122,7 +122,7 @@ struct PhotoControlDeck: View {
                 Spacer()
 
                 // Bottom-right: Selfie Swap above Gallery Thumbnail Well
-                VStack(spacing: 10) {
+                VStack(spacing: 6) {
                     Button {
                         engine.toggleCameraPosition()
                     } label: {
