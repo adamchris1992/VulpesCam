@@ -553,8 +553,20 @@ final class CameraEngine: NSObject, ObservableObject {
         updated.isManualWhiteBalance = false
         updated.isManualFocus = false
         updated.evBias = 0.0
+        focusPoint = nil
+        exposurePoint = nil
+        isSplitReticle = false
         HapticsManager.shared.detent()
         updateExposure(updated)
+        applyPointOfInterest(focus: CGPoint(x: 0.5, y: 0.5), exposure: CGPoint(x: 0.5, y: 0.5), alreadySensorSpace: true)
+    }
+
+    func resetReticle() {
+        focusPoint = nil
+        exposurePoint = nil
+        isSplitReticle = false
+        HapticsManager.shared.tick()
+        applyPointOfInterest(focus: CGPoint(x: 0.5, y: 0.5), exposure: CGPoint(x: 0.5, y: 0.5), alreadySensorSpace: true)
     }
 
     func resetParameterToAuto(_ param: ManualParameter) {
@@ -660,23 +672,37 @@ final class CameraEngine: NSObject, ObservableObject {
         applyPointOfInterest(focus: nil, exposure: clamped)
     }
 
-    private func applyPointOfInterest(focus: CGPoint?, exposure expPt: CGPoint?) {
+    /// Converts portrait UI normalized coordinates (origin top-left) to AVFoundation
+    /// back-camera sensor coordinates (landscape-right native orientation, 90° rotated).
+    nonisolated static func sensorPoint(fromPortraitNormalized point: CGPoint) -> CGPoint {
+        let x = min(max(point.x, 0.0), 1.0)
+        let y = min(max(point.y, 0.0), 1.0)
+        return CGPoint(x: y, y: 1.0 - x)
+    }
+
+    private func applyPointOfInterest(
+        focus: CGPoint?,
+        exposure expPt: CGPoint?,
+        alreadySensorSpace: Bool = false
+    ) {
         let hw = hardware
         let manualFocus = exposure.isManualFocus
         let manualExp = exposure.isManualExposure
+        let sensorFocus = focus.map { alreadySensorSpace ? $0 : Self.sensorPoint(fromPortraitNormalized: $0) }
+        let sensorExp = expPt.map { alreadySensorSpace ? $0 : Self.sensorPoint(fromPortraitNormalized: $0) }
 
         hw.sessionQueue.async {
             guard let device = hw.videoInput?.device else { return }
             do {
                 try device.lockForConfiguration()
-                if let focus, !manualFocus, device.isFocusPointOfInterestSupported {
-                    device.focusPointOfInterest = focus
+                if let sensorFocus, !manualFocus, device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = sensorFocus
                     if device.isFocusModeSupported(.continuousAutoFocus) {
                         device.focusMode = .continuousAutoFocus
                     }
                 }
-                if let expPt, !manualExp, device.isExposurePointOfInterestSupported {
-                    device.exposurePointOfInterest = expPt
+                if let sensorExp, !manualExp, device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = sensorExp
                     if device.isExposureModeSupported(.continuousAutoExposure) {
                         device.exposureMode = .continuousAutoExposure
                     }
@@ -754,9 +780,12 @@ final class CameraEngine: NSObject, ObservableObject {
 
         guard format.mode != previousMode else { return }
         let hw = hardware
+        let lens = selectedLens
+        let currentMacro = macroMode
+        let currentExposure = exposure
 
-        hw.sessionQueue.async {
-            guard hw.isConfigured else { return }
+        hw.sessionQueue.async { [weak self] in
+            guard let self, hw.isConfigured else { return }
             hw.session.beginConfiguration()
             if format.isVideo && hw.session.canSetSessionPreset(.hd4K3840x2160) {
                 hw.session.sessionPreset = .hd4K3840x2160
@@ -764,6 +793,22 @@ final class CameraEngine: NSObject, ObservableObject {
                 hw.session.sessionPreset = .photo
             }
             hw.session.commitConfiguration()
+
+            // Changing sessionPreset resets device.videoZoomFactor to 1.0 (0.5x on triple camera);
+            // immediately restore the selected lens zoom factor and exposure settings.
+            if let (targetDevice, zoomFactor) = Self.resolveDevice(
+                for: lens,
+                macroMode: currentMacro,
+                requiresPhysicalForManual: currentExposure.requiresPhysicalSensor
+            ) {
+                Self.applyZoom(zoomFactor, to: targetDevice)
+                self.applyExposureSettings(currentExposure, to: targetDevice)
+                let restoredDisplay = Self.displayZoom(for: lens)
+                Task { @MainActor [weak self] in
+                    self?.displayZoomFactor = restoredDisplay
+                }
+            }
+            self.refreshCapabilities(from: hw)
         }
     }
 

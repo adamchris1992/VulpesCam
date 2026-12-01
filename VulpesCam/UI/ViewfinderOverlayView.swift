@@ -10,10 +10,13 @@ struct ViewfinderOverlayView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                // Tap target for AF/AE reticle
+                // Tap target for AF/AE reticle (double-tap removes reticle and returns to center AF/AE)
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture { location in
+                    .onTapGesture(count: 2) {
+                        engine.resetReticle()
+                    }
+                    .onTapGesture(count: 1) { location in
                         let norm = CGPoint(
                             x: location.x / max(geo.size.width, 1),
                             y: location.y / max(geo.size.height, 1)

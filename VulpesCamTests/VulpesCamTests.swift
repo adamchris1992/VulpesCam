@@ -138,4 +138,21 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(VideoFrameRate.fps23_98.label, "23.98")
         XCTAssertEqual(VideoFrameRate.fps240.label, "240")
     }
+
+    func testPortraitToSensorPointMapping() {
+        // Portrait top-left (0, 0) -> sensor (0, 1)
+        let topLeft = CameraEngine.sensorPoint(fromPortraitNormalized: CGPoint(x: 0.0, y: 0.0))
+        XCTAssertEqual(topLeft.x, 0.0, accuracy: 0.001)
+        XCTAssertEqual(topLeft.y, 1.0, accuracy: 0.001)
+
+        // Portrait top-right (1, 0) -> sensor (0, 0)
+        let topRight = CameraEngine.sensorPoint(fromPortraitNormalized: CGPoint(x: 1.0, y: 0.0))
+        XCTAssertEqual(topRight.x, 0.0, accuracy: 0.001)
+        XCTAssertEqual(topRight.y, 0.0, accuracy: 0.001)
+
+        // Portrait center (0.5, 0.5) -> sensor (0.5, 0.5)
+        let center = CameraEngine.sensorPoint(fromPortraitNormalized: CGPoint(x: 0.5, y: 0.5))
+        XCTAssertEqual(center.x, 0.5, accuracy: 0.001)
+        XCTAssertEqual(center.y, 0.5, accuracy: 0.001)
+    }
 }
