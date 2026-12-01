@@ -883,7 +883,6 @@ final class CameraEngine: NSObject, ObservableObject {
         let hw = hardware
 
         hw.sessionQueue.async { [weak self] in
-            guard let self else { return }
             let settings = Self.buildPhotoSettings(
                 for: formatKind,
                 resolution: resolution,
@@ -895,37 +894,12 @@ final class CameraEngine: NSObject, ObservableObject {
             let coordinator = PhotoCaptureCoordinator(
                 isRAW: isRAW,
                 onComplete: { [weak self] result in
-                    Task { @MainActor [weak self] in
-                        self?.activePhotoDelegates.removeValue(forKey: settingsID)
-                    }
-                    switch result {
-                    case .success(let payload):
-                        if let thumbSource = payload.alternateData ?? Optional(payload.primaryData) {
-                            await MainActor.run {
-                                if let uiImage = UIImage(data: thumbSource) {
-                                    self?.lastCapturedThumbnail = uiImage
-                                }
-                            }
-                        }
-                        do {
-                            try await self?.photoLibraryService.savePhoto(
-                                primaryData: payload.primaryData,
-                                isRAW: isRAW,
-                                alternateProcessedData: payload.alternateData
-                            )
-                            await MainActor.run {
-                                self?.statusMessage = "Saved \(formatKind.rawValue) \(resolution.label)"
-                            }
-                        } catch {
-                            await MainActor.run {
-                                self?.errorMessage = error.localizedDescription
-                            }
-                        }
-                    case .failure(let error):
-                        await MainActor.run {
-                            self?.errorMessage = error.localizedDescription
-                        }
-                    }
+                    await self?.handlePhotoCaptureResult(
+                        result,
+                        settingsID: settingsID,
+                        formatKind: formatKind,
+                        resolution: resolution
+                    )
                 }
             )
 
@@ -933,6 +907,34 @@ final class CameraEngine: NSObject, ObservableObject {
                 self?.activePhotoDelegates[settingsID] = coordinator
             }
             hw.photoOutput.capturePhoto(with: settings, delegate: coordinator)
+        }
+    }
+
+    private func handlePhotoCaptureResult(
+        _ result: Result<PhotoCaptureCoordinator.Payload, Error>,
+        settingsID: Int64,
+        formatKind: PhotoFormatKind,
+        resolution: PhotoResolution
+    ) async {
+        activePhotoDelegates.removeValue(forKey: settingsID)
+        switch result {
+        case .success(let payload):
+            if let thumbSource = payload.alternateData ?? Optional(payload.primaryData),
+               let uiImage = UIImage(data: thumbSource) {
+                lastCapturedThumbnail = uiImage
+            }
+            do {
+                try await photoLibraryService.savePhoto(
+                    primaryData: payload.primaryData,
+                    isRAW: formatKind.includesRAW,
+                    alternateProcessedData: payload.alternateData
+                )
+                statusMessage = "Saved \(formatKind.rawValue) \(resolution.label)"
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        case .failure(let error):
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -1122,7 +1124,7 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
 // MARK: - PhotoCaptureCoordinator
 
 private final class PhotoCaptureCoordinator: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
-    struct Payload {
+    struct Payload: Sendable {
         let primaryData: Data
         let alternateData: Data?
     }
