@@ -33,10 +33,20 @@ jobs:
       - name: Build & Run Unit Tests
         run: |
           DESTINATION=$(xcrun simctl list devices available | grep -m1 "iPhone" | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -project "${PROJECT_NAME}.xcodeproj" \
             -scheme "${SCHEME_NAME}" \
             -destination "platform=iOS Simulator,id=$DESTINATION" \
+            -derivedDataPath build/SimDerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+          rm -rf build/SimDerivedData/Build/Products/Debug-iphonesimulator/VulpesCam.app/Extensions/VulpesCamLockedExtension.appex
+
+          xcodebuild test-without-building \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME_NAME}" \
+            -destination "platform=iOS Simulator,id=$DESTINATION" \
+            -derivedDataPath build/SimDerivedData \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Import Apple Signing Certificate & Provisioning Profile
