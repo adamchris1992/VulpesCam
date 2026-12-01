@@ -1,27 +1,29 @@
 import SwiftUI
 
-/// Prominent Photo / Video mode toggle.
+/// Centered pill-shaped Photo / Video mode switcher.
 struct CaptureFormatBar: View {
     let selectedMode: CaptureMode
     let onSelectMode: (CaptureMode) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(CaptureMode.allCases) { mode in
+                let isSelected = selectedMode == mode
                 Button {
                     onSelectMode(mode)
                 } label: {
                     Text(mode.rawValue)
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 9)
-                        .background(selectedMode == mode ? Color.vulpesAmber : Color.clear)
-                        .foregroundColor(selectedMode == mode ? .black : .white.opacity(0.8))
+                        .font(.system(size: 12, weight: .bold))
+                        .padding(.horizontal, 20)
+                        .frame(height: 32)
+                        .background(isSelected ? Color.vulpesAmber : Color.clear)
+                        .foregroundColor(isSelected ? .black : .vulpesMuted)
                         .clipShape(Capsule())
+                        .frame(minHeight: VulpesMetrics.minHitTarget)
                 }
             }
         }
-        .padding(4)
+        .padding(.horizontal, 4)
         .background(Color.vulpesHUD)
         .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
         .clipShape(Capsule())

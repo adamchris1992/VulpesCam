@@ -1,103 +1,139 @@
 import SwiftUI
 
-/// Top Status Bar for Photo Mode:
-/// - Classic analog Hardware Exposure Meter (-3 .. 0 .. +3 EV)
-/// - Format pills (P0 RAW | ProRAW | HEIF | RAW+HEIF) & Resolution pills (12MP | 24MP | 48MP)
-/// - Flash toggle (AUTO / ON / OFF)
-/// - Live RGB Histogram
+/// Streamlined single-row Top HUD for Photo Mode:
+/// - Left: Compact Format & Resolution pill (e.g. "HEIF · 24MP") opening a clean menu
+/// - Right: Compact EV pill (expands Hardware Exposure Meter + RGB Histogram on tap) & Flash pill
 struct PhotoTopStatusBar: View {
     @ObservedObject var engine: CameraEngine
+    @State private var showMeterPopover = false
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                // Hardware Exposure Meter (-3 .. 0 .. +3 EV)
-                HardwareExposureMeterView(evOffset: engine.meteredExposureOffset)
+                // Left Group: Compact Format · Resolution Selector Pill
+                Menu {
+                    Section("Format") {
+                        ForEach(PhotoFormatKind.allCases) { kind in
+                            Button {
+                                engine.selectPhotoFormat(kind)
+                            } label: {
+                                HStack {
+                                    Text(kind.rawValue)
+                                    if engine.photoFormatKind == kind {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Section("Resolution") {
+                        ForEach(PhotoResolution.allCases) { res in
+                            Button {
+                                engine.selectPhotoResolution(res)
+                            } label: {
+                                HStack {
+                                    Text(res.label)
+                                    if engine.photoResolution == res {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                            .disabled(res == .mp48 && !engine.supports48MP)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("\(engine.photoFormatKind.rawValue) · \(engine.photoResolution.label)")
+                            .font(.system(size: 11, weight: .semibold, design: .default))
+                            .monospacedDigit()
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.vulpesMuted)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: VulpesMetrics.pillHeight)
+                    .background(Color.vulpesHUD)
+                    .foregroundColor(.white)
+                    .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
+                    .clipShape(Capsule())
+                    .frame(minHeight: VulpesMetrics.minHitTarget)
+                }
+                .accessibilityLabel("Format and Resolution")
 
                 Spacer(minLength: 4)
 
-                // Live RGB Histogram
-                RGBHistogramView(data: engine.histogram)
-                    .frame(width: 84, height: 30)
+                // Center/Right: Compact EV Pill (expands Hardware Meter + RGB Histogram on tap)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showMeterPopover.toggle()
+                    }
+                    HapticsManager.shared.tick()
+                } label: {
+                    let evActive = abs(engine.exposure.evBias) > 0.05
+                    HStack(spacing: 4) {
+                        Text("EV")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(evActive || showMeterPopover ? .black.opacity(0.75) : .vulpesMuted)
+                        Text(String(format: "%+.1f", engine.exposure.evBias))
+                            .font(.system(size: 11, weight: .bold))
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: VulpesMetrics.pillHeight)
+                    .background(evActive || showMeterPopover ? Color.vulpesAmber : Color.vulpesHUD)
+                    .foregroundColor(evActive || showMeterPopover ? .black : .white)
+                    .overlay(Capsule().stroke(evActive || showMeterPopover ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
+                    .clipShape(Capsule())
+                    .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
+                }
+                .accessibilityLabel("Exposure Meter and Histogram")
 
-                // Flash Button (Auto / On / Off)
+                // Right: Flash Pill (AUTO / ON / OFF)
                 Button {
                     engine.cycleFlashMode()
                 } label: {
+                    let isOn = engine.flashMode == .on
                     HStack(spacing: 4) {
                         Image(systemName: engine.flashMode.symbolName)
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 11, weight: .semibold))
                         Text(engine.flashMode.rawValue)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.system(size: 11, weight: .semibold))
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(engine.flashMode == .on ? Color.vulpesAmber : Color.vulpesHUD)
-                    .foregroundColor(engine.flashMode == .on ? .black : .vulpesAmber)
-                    .overlay(
-                        Capsule().stroke(Color.vulpesBorder, lineWidth: 1)
-                    )
+                    .padding(.horizontal, 11)
+                    .frame(height: VulpesMetrics.pillHeight)
+                    .background(isOn ? Color.vulpesAmber : Color.vulpesHUD)
+                    .foregroundColor(isOn ? .black : .white)
+                    .overlay(Capsule().stroke(isOn ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                     .clipShape(Capsule())
+                    .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Flash \(engine.flashMode.rawValue)")
             }
 
-            // Format & Resolution Pills
-            HStack(spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(PhotoFormatKind.allCases) { kind in
-                            let selected = engine.photoFormatKind == kind
-                            Button {
-                                engine.selectPhotoFormat(kind)
-                            } label: {
-                                Text(kind.rawValue)
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .background(selected ? Color.vulpesAmber : Color.vulpesHUD)
-                                    .foregroundColor(selected ? .black : .white)
-                                    .overlay(
-                                        Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1)
-                                    )
-                                    .clipShape(Capsule())
-                            }
-                        }
-                    }
-                }
+            // Contextual Hardware Exposure Meter + Labeled RGB Histogram Drawer (Progressive Disclosure)
+            if showMeterPopover {
+                HStack(spacing: 10) {
+                    HardwareExposureMeterView(evOffset: engine.meteredExposureOffset)
 
-                HStack(spacing: 4) {
-                    ForEach(PhotoResolution.allCases) { res in
-                        let selected = engine.photoResolution == res
-                        let enabled = isResolutionAvailable(res)
-                        Button {
-                            engine.selectPhotoResolution(res)
-                        } label: {
-                            Text(res.label)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 5)
-                                .background(selected ? Color.vulpesAmber : Color.vulpesHUD)
-                                .foregroundColor(selected ? .black : (enabled ? .white : .gray))
-                                .overlay(
-                                    Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1)
-                                )
-                                .clipShape(Capsule())
-                        }
-                        .disabled(!enabled)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("RGB HISTOGRAM")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundColor(.vulpesMuted)
+                        RGBHistogramView(data: engine.histogram)
+                            .frame(height: 24)
                     }
+                    .frame(width: 96)
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.vulpesHUD)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vulpesBorder, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 12)
-    }
-
-    private func isResolutionAvailable(_ res: PhotoResolution) -> Bool {
-        switch res {
-        case .mp12: return true
-        case .mp24: return engine.supports24MP || true
-        case .mp48: return engine.supports48MP
-        }
+        .padding(.horizontal, VulpesMetrics.horizontalMargin)
     }
 }
 
@@ -112,8 +148,9 @@ struct HardwareExposureMeterView: View {
             HStack(spacing: 0) {
                 ForEach(ticks, id: \.self) { tick in
                     Text(tick > 0 ? "+\(tick)" : "\(tick)")
-                        .font(.system(size: 8, weight: tick == 0 ? .heavy : .medium, design: .monospaced))
-                        .foregroundColor(tick == 0 ? .vulpesAmber : .white.opacity(0.75))
+                        .font(.system(size: 8, weight: tick == 0 ? .bold : .medium))
+                        .monospacedDigit()
+                        .foregroundColor(tick == 0 ? .vulpesAmber : .vulpesMuted)
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -125,16 +162,14 @@ struct HardwareExposureMeterView: View {
                 let needleX = normalized * width
 
                 ZStack(alignment: .leading) {
-                    // Scale baseline
                     Rectangle()
-                        .fill(Color.white.opacity(0.25))
+                        .fill(Color.white.opacity(0.22))
                         .frame(height: 1.5)
 
-                    // Tick marks
                     HStack(spacing: 0) {
                         ForEach(0..<13, id: \.self) { idx in
                             Rectangle()
-                                .fill(idx == 6 ? Color.vulpesAmber : Color.white.opacity(0.45))
+                                .fill(idx == 6 ? Color.vulpesAmber : Color.white.opacity(0.4))
                                 .frame(width: idx % 2 == 0 ? 1.5 : 1, height: idx % 2 == 0 ? 7 : 4)
                             if idx < 12 {
                                 Spacer(minLength: 0)
@@ -142,7 +177,6 @@ struct HardwareExposureMeterView: View {
                         }
                     }
 
-                    // Live analog needle
                     TrianglePointer()
                         .fill(abs(evOffset) < 0.15 ? Color.vulpesAmber : Color.white)
                         .frame(width: 7, height: 6)
@@ -151,14 +185,7 @@ struct HardwareExposureMeterView: View {
             }
             .frame(height: 12)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .frame(width: 148)
-        .background(Color.vulpesHUD)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8).stroke(Color.vulpesBorder, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -173,7 +200,7 @@ private struct TrianglePointer: Shape {
     }
 }
 
-/// Live 32-bin RGB Histogram rendered on an OLED-black pill.
+/// Live 32-bin RGB Histogram.
 struct RGBHistogramView: View {
     let data: RGBHistogramData
 
@@ -185,12 +212,9 @@ struct RGBHistogramView: View {
             drawChannel(data.green, color: .green.opacity(0.6), in: context, width: w, height: h)
             drawChannel(data.blue, color: .blue.opacity(0.65), in: context, width: w, height: h)
         }
-        .padding(4)
-        .background(Color.vulpesHUD)
-        .overlay(
-            RoundedRectangle(cornerRadius: 7).stroke(Color.vulpesBorder, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .padding(3)
+        .background(Color.black.opacity(0.45))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     private func drawChannel(

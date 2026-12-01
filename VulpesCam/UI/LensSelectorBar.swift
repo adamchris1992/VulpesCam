@@ -11,102 +11,103 @@ struct LensSelectorBar: View {
     @State private var isMacroExpanded = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            // Collapsible Zoom Level Selector
+        HStack(spacing: 8) {
             if isZoomExpanded {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(LensOption.allCases) { lens in
+                            let selected = selectedLens == lens
                             Button {
                                 onSelectLens(lens)
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                                     isZoomExpanded = false
                                 }
                             } label: {
-                                VStack(spacing: 1) {
-                                    Text(lens.rawValue)
-                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                    Text(lens.focalLengthLabel)
-                                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                        .opacity(0.75)
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(selectedLens == lens ? Color.orange : Color.black.opacity(0.65))
-                                .foregroundColor(selectedLens == lens ? .black : .white)
-                                .clipShape(Capsule())
+                                Text(lens.rawValue)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 10)
+                                    .frame(height: VulpesMetrics.pillHeight)
+                                    .background(selected ? Color.vulpesAmber : Color.vulpesHUD)
+                                    .foregroundColor(selected ? .black : .white)
+                                    .overlay(Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
+                                    .clipShape(Capsule())
+                                    .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                             }
                         }
                     }
                 }
             } else {
                 Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                         isMacroExpanded = false
                         isZoomExpanded = true
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(formattedZoom)
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
-                            .opacity(0.7)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.65))
-                    .foregroundColor(.orange)
-                    .clipShape(Capsule())
+                    Text(formattedZoom)
+                        .font(.system(size: 12, weight: .bold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 14)
+                        .frame(height: VulpesMetrics.pillHeight)
+                        .background(Color.vulpesHUD)
+                        .foregroundColor(.vulpesAmber)
+                        .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
+                        .clipShape(Capsule())
+                        .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Zoom Level")
             }
 
             Spacer(minLength: 4)
 
-            // Collapsible Macro Mode Selector (Auto / On / Off)
             if isMacroExpanded {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     ForEach(MacroMode.allCases) { mode in
+                        let selected = macroMode == mode
                         Button {
                             onSelectMacroMode(mode)
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                                 isMacroExpanded = false
                             }
                         } label: {
                             Text(mode.rawValue.uppercased())
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .font(.system(size: 10, weight: .bold))
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(macroMode == mode ? Color.yellow : Color.black.opacity(0.65))
-                                .foregroundColor(macroMode == mode ? .black : .white)
+                                .frame(height: VulpesMetrics.pillHeight)
+                                .background(selected ? Color.vulpesAmber : Color.vulpesHUD)
+                                .foregroundColor(selected ? .black : .white)
+                                .overlay(Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                                 .clipShape(Capsule())
+                                .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                         }
                     }
                 }
             } else {
                 Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                         isZoomExpanded = false
                         isMacroExpanded = true
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    let isOn = macroMode == .on
+                    HStack(spacing: 5) {
                         Image(systemName: "camera.macro")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("MACRO: \(macroMode.rawValue.uppercased())")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        Text("MACRO · \(macroMode.rawValue.uppercased())")
+                            .font(.system(size: 10, weight: .semibold))
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(macroMode == .on ? Color.yellow : Color.black.opacity(0.65))
-                    .foregroundColor(macroMode == .on ? .black : .white)
+                    .padding(.horizontal, 12)
+                    .frame(height: VulpesMetrics.pillHeight)
+                    .background(isOn ? Color.vulpesAmber : Color.vulpesHUD)
+                    .foregroundColor(isOn ? .black : .white)
+                    .overlay(Capsule().stroke(isOn ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                     .clipShape(Capsule())
+                    .frame(minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Macro Mode")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, VulpesMetrics.horizontalMargin)
     }
 
     private var formattedZoom: String {

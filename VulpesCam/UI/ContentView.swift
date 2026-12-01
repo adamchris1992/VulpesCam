@@ -60,7 +60,7 @@ struct ContentView: View {
                     }
                 }
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     PhotoTopStatusBar(engine: engine)
 
                     statusAndErrorBanners
@@ -69,18 +69,20 @@ struct ContentView: View {
 
                     PhotoControlDeck(engine: engine, onOpenPhotos: openPhotoGallery)
                 }
-                .padding(.vertical, 10)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
             }
 
             // Transient vertical-swipe EV/Shutter HUD badge
             if let swipeText = swipeIndicatorText {
                 Text(swipeText)
-                    .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                    .font(.system(size: 13, weight: .bold))
+                    .monospacedDigit()
                     .foregroundColor(.vulpesAmber)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
                     .background(Color.vulpesHUD)
-                    .overlay(Capsule().stroke(Color.vulpesAmber, lineWidth: 1))
+                    .overlay(Capsule().stroke(Color.vulpesActiveBorder, lineWidth: 1))
                     .clipShape(Capsule())
             }
         }

@@ -1,31 +1,30 @@
 import SwiftUI
 
-/// Photo Mode Bottom Control Deck:
-/// - AUTO / M toggle
-/// - Interactive parameter strip (tap -> horizontal thumb-wheel; double-tap -> reset to Auto)
-/// - Focus dial horizontal swipe with automatic 2x/4x PiP Focus Loupe
-/// - Lens switcher row
-/// - Circular thumbnail well + Two-stage shutter button + PHOTO/VIDEO switch
+/// Disciplined, low-clutter Photo Mode Bottom Dock:
+/// - Contextual tick ruler / thumb-wheel shown ONLY when a parameter is actively selected
+/// - Evenly spaced Pro Control pills (AUTO/M, SHUTTER, ISO, WB, FOCUS, EV) with zero edge clipping
+/// - Clean Lens & Macro row
+/// - Centered PHOTO / VIDEO switcher
+/// - Balanced primary shutter row (Thumbnail | Two-Stage Shutter | Reset)
 struct PhotoControlDeck: View {
     @ObservedObject var engine: CameraEngine
     @State private var activeParameter: ManualParameter?
-    @State private var lastTickStep: Int = 0
+    @State private var lastFocusTickStep: Int = 0
     @State private var isPressingShutter = false
 
     let onOpenPhotos: () -> Void
 
+    private let orderedParameters: [ManualParameter] = [.shutter, .iso, .wb, .focus, .ev]
+
     var body: some View {
-        VStack(spacing: 8) {
-            // Horizontal Thumb-Wheel when a parameter is selected
+        VStack(spacing: 10) {
+            // Contextual Tick Ruler / Thumb-Wheel (Progressive Disclosure)
             if let param = activeParameter {
-                parameterThumbWheel(for: param)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                contextualAdjustmentBar(for: param)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            // Focus Dial (Horizontal swipe activates 2x/4x PiP Focus Loupe)
-            focusDialStrip
-
-            // AUTO / M Toggle + Interactive Parameter Strip
+            // Pro Controls Pill Bar (Zero horizontal clipping)
             HStack(spacing: 6) {
                 Button {
                     if engine.exposure.requiresPhysicalSensor {
@@ -39,29 +38,28 @@ struct PhotoControlDeck: View {
                         HapticsManager.shared.detent()
                     }
                 } label: {
-                    Text(engine.exposure.requiresPhysicalSensor ? "M" : "AUTO")
-                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    let isManual = engine.exposure.requiresPhysicalSensor
+                    Text(isManual ? "M" : "AUTO")
+                        .font(.system(size: 10, weight: .heavy))
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(engine.exposure.requiresPhysicalSensor ? Color.vulpesAmber : Color.vulpesHUD)
-                        .foregroundColor(engine.exposure.requiresPhysicalSensor ? .black : .vulpesAmber)
-                        .overlay(
-                            Capsule().stroke(Color.vulpesAmber, lineWidth: 1)
-                        )
+                        .frame(height: VulpesMetrics.pillHeight)
+                        .background(isManual ? Color.vulpesAmber : Color.vulpesHUD)
+                        .foregroundColor(isManual ? .black : .vulpesAmber)
+                        .overlay(Capsule().stroke(isManual ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                         .clipShape(Capsule())
+                        .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(ManualParameter.allCases) { param in
-                            parameterPill(for: param)
-                        }
+                HStack(spacing: 5) {
+                    ForEach(orderedParameters) { param in
+                        parameterPill(for: param)
                     }
                 }
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, VulpesMetrics.horizontalMargin)
 
-            // Lens Switcher Row
+            // Lens & Macro Row
             LensSelectorBar(
                 selectedLens: engine.selectedLens,
                 displayZoomFactor: engine.displayZoomFactor,
@@ -70,56 +68,63 @@ struct PhotoControlDeck: View {
                 onSelectMacroMode: { engine.setMacroMode($0) }
             )
 
-            // PHOTO / VIDEO Switch
+            // PHOTO / VIDEO Mode Switcher
             CaptureFormatBar(
                 selectedMode: engine.captureFormat.mode,
                 onSelectMode: { engine.setCaptureMode($0) }
             )
 
-            // Bottom Row: Circular Thumbnail Well | Two-Stage Shutter | Mode/Status
-            HStack(spacing: 42) {
-                // Circular Thumbnail Well
+            // Primary Shutter Row (Single baseline, balanced margins)
+            HStack {
+                // Gallery Thumbnail Well (subtle clean border)
                 Button {
                     onOpenPhotos()
                 } label: {
                     ZStack {
                         Circle()
                             .fill(Color.vulpesHUD)
-                            .frame(width: 50, height: 50)
+                            .frame(width: 46, height: 46)
                         if let thumb = engine.lastCapturedThumbnail {
                             Image(uiImage: thumb)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                                .frame(width: 48, height: 48)
+                                .frame(width: 44, height: 44)
                                 .clipShape(Circle())
                         } else {
                             Image(systemName: "photo.on.rectangle")
-                                .font(.system(size: 18))
-                                .foregroundColor(.vulpesAmber)
+                                .font(.system(size: 16))
+                                .foregroundColor(.white.opacity(0.8))
                         }
                     }
-                    .overlay(Circle().stroke(Color.vulpesBorder, lineWidth: 1.5))
+                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                    .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Open Apple Photos")
+
+                Spacer()
 
                 // Two-Stage Shutter Button
                 twoStageShutterButton
 
-                // Quick Reset / Auto Balance indicator
+                Spacer()
+
+                // Reset / AF-AE Lock Indicator
                 Button {
                     engine.resetAllToAuto()
                     activeParameter = nil
                 } label: {
                     VStack(spacing: 2) {
-                        Image(systemName: engine.isHalfPressLocked ? "lock.fill" : "dial.medium")
-                            .font(.system(size: 20))
-                        Text(engine.isHalfPressLocked ? "AF/AE" : "RESET")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        Image(systemName: engine.isHalfPressLocked ? "lock.fill" : "arrow.counterclockwise")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(engine.isHalfPressLocked ? "LOCK" : "RESET")
+                            .font(.system(size: 9, weight: .semibold))
                     }
-                    .foregroundColor(engine.isHalfPressLocked ? .vulpesAmber : .white.opacity(0.85))
-                    .frame(width: 50)
+                    .foregroundColor(engine.isHalfPressLocked ? .vulpesAmber : .vulpesMuted)
+                    .frame(width: 46, height: 46)
                 }
+                .accessibilityLabel("Reset Manual Settings")
             }
+            .padding(.horizontal, 28)
             .padding(.top, 2)
         }
     }
@@ -127,16 +132,26 @@ struct PhotoControlDeck: View {
     private func parameterPill(for param: ManualParameter) -> some View {
         let isSelected = activeParameter == param
         let isManual = isParameterManual(param)
-        return Text("\(param.rawValue) \(valueLabel(for: param))")
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+        let titleText = isManual ? valueLabel(for: param) : param.rawValue
+
+        return Text(titleText)
+            .font(.system(size: 10, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity)
+            .frame(height: VulpesMetrics.pillHeight)
             .background(isSelected ? Color.vulpesAmber : Color.vulpesHUD)
             .foregroundColor(isSelected ? .black : (isManual ? .vulpesAmber : .white))
             .overlay(
-                Capsule().stroke(isManual ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1)
+                Capsule().stroke(
+                    isSelected ? Color.vulpesAmber : (isManual ? Color.vulpesActiveBorder : Color.vulpesBorder),
+                    lineWidth: 1
+                )
             )
             .clipShape(Capsule())
+            .frame(minHeight: VulpesMetrics.minHitTarget)
+            .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 engine.resetParameterToAuto(param)
                 if activeParameter == param {
@@ -151,99 +166,89 @@ struct PhotoControlDeck: View {
             }
     }
 
-    private var focusDialStrip: some View {
-        HStack(spacing: 8) {
-            Text("MF")
-                .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                .foregroundColor(engine.exposure.isManualFocus ? .vulpesAmber : .white.opacity(0.65))
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color.vulpesHUD)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.vulpesBorder, lineWidth: 1))
-
-                    HStack(spacing: 0) {
-                        ForEach(0..<19, id: \.self) { idx in
-                            Rectangle()
-                                .fill(idx == 9 ? Color.vulpesAmber : Color.white.opacity(0.35))
-                                .frame(width: 1, height: idx % 3 == 0 ? 10 : 5)
-                            if idx < 18 { Spacer(minLength: 0) }
-                        }
-                    }
-                    .padding(.horizontal, 6)
-
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.vulpesAmber)
-                        .frame(width: 4, height: 18)
-                        .offset(x: CGFloat(engine.exposure.focusPosition) * max(geo.size.width - 8, 1) + 2)
-                }
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            let norm = Float(min(max(value.location.x / max(geo.size.width, 1), 0), 1))
-                            var updated = engine.exposure
-                            updated.isManualFocus = true
-                            updated.focusPosition = norm
-                            engine.updateExposure(updated)
-                            engine.setFocusLoupe(active: true)
-
-                            let step = Int(norm * 24)
-                            if step != lastTickStep {
-                                lastTickStep = step
-                                HapticsManager.shared.tick()
-                            }
-                        }
-                        .onEnded { _ in
-                            engine.setFocusLoupe(active: false)
-                        }
-                )
-            }
-            .frame(height: 22)
-
-            Text(String(format: "%.2f", engine.exposure.focusPosition))
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundColor(.vulpesAmber)
-                .frame(width: 30, alignment: .trailing)
-        }
-        .padding(.horizontal, 14)
-    }
-
     @ViewBuilder
-    private func parameterThumbWheel(for param: ManualParameter) -> some View {
-        VStack(spacing: 4) {
+    private func contextualAdjustmentBar(for param: ManualParameter) -> some View {
+        VStack(spacing: 6) {
             HStack {
-                Text("\(param.rawValue): \(valueLabel(for: param))")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                Text("\(param.rawValue) · \(valueLabel(for: param))")
+                    .font(.system(size: 11, weight: .bold))
+                    .monospacedDigit()
                     .foregroundColor(.vulpesAmber)
                 Spacer()
-                Text("2x TAP TO AUTO")
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.55))
+                Text("DOUBLE-TAP PILL FOR AUTO")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(.vulpesMuted)
             }
 
-            Slider(
-                value: bindingForParameter(param),
-                in: rangeForParameter(param)
-            )
-            .tint(.vulpesAmber)
+            if param == .focus {
+                focusTickRuler
+            } else {
+                Slider(
+                    value: bindingForParameter(param),
+                    in: rangeForParameter(param)
+                )
+                .tint(.vulpesAmber)
+            }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .background(Color.vulpesHUD)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12).stroke(Color.vulpesBorder, lineWidth: 1)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vulpesBorder, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, VulpesMetrics.horizontalMargin)
+    }
+
+    private var focusTickRuler: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.black.opacity(0.45))
+
+                HStack(spacing: 0) {
+                    ForEach(0..<21, id: \.self) { idx in
+                        Rectangle()
+                            .fill(idx == 10 ? Color.vulpesAmber : Color.white.opacity(0.32))
+                            .frame(width: 1, height: idx % 5 == 0 ? 12 : 6)
+                        if idx < 20 { Spacer(minLength: 0) }
+                    }
+                }
+                .padding(.horizontal, 8)
+
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.vulpesAmber)
+                    .frame(width: 3, height: 20)
+                    .offset(x: CGFloat(engine.exposure.focusPosition) * max(geo.size.width - 10, 1) + 4)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let norm = Float(min(max(value.location.x / max(geo.size.width, 1), 0), 1))
+                        var updated = engine.exposure
+                        updated.isManualFocus = true
+                        updated.focusPosition = norm
+                        engine.updateExposure(updated)
+                        engine.setFocusLoupe(active: true)
+
+                        let step = Int(norm * 24)
+                        if step != lastFocusTickStep {
+                            lastFocusTickStep = step
+                            HapticsManager.shared.tick()
+                        }
+                    }
+                    .onEnded { _ in
+                        engine.setFocusLoupe(active: false)
+                    }
+            )
+        }
+        .frame(height: 28)
     }
 
     private var twoStageShutterButton: some View {
         ZStack {
             Circle()
                 .strokeBorder(engine.isHalfPressLocked ? Color.vulpesAmber : Color.white, lineWidth: 3)
-                .frame(width: 74, height: 74)
+                .frame(width: 72, height: 72)
 
             if engine.isBulbCapturing {
                 VStack(spacing: 2) {
@@ -251,13 +256,14 @@ struct PhotoControlDeck: View {
                         .fill(Color.vulpesAmber)
                         .frame(width: 24, height: 24)
                     Text(String(format: "%.1fs", engine.bulbElapsedSeconds))
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.system(size: 10, weight: .bold))
+                        .monospacedDigit()
                         .foregroundColor(.vulpesAmber)
                 }
             } else {
                 Circle()
                     .fill(isPressingShutter ? Color.vulpesAmber : Color.white)
-                    .frame(width: isPressingShutter ? 54 : 60, height: isPressingShutter ? 54 : 60)
+                    .frame(width: isPressingShutter ? 54 : 58, height: isPressingShutter ? 54 : 58)
             }
         }
         .contentShape(Circle())
@@ -297,7 +303,7 @@ struct PhotoControlDeck: View {
         case .wb:
             return engine.exposure.isManualWhiteBalance ? "\(Int(engine.exposure.whiteBalanceKelvin))K" : "AUTO"
         case .focus:
-            return engine.exposure.isManualFocus ? String(format: "%.2f", engine.exposure.focusPosition) : "AF"
+            return engine.exposure.isManualFocus ? String(format: "%.2f", engine.exposure.focusPosition) : "AUTO"
         }
     }
 
