@@ -5,7 +5,10 @@ import SwiftUI
 /// - Right: Compact EV pill (expands Hardware Exposure Meter + RGB Histogram on tap) & Flash pill
 struct PhotoTopStatusBar: View {
     @ObservedObject var engine: CameraEngine
+    var rotationAngle: Angle = .zero
     @State private var showMeterPopover = false
+
+    private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -43,20 +46,34 @@ struct PhotoTopStatusBar: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        Text("\(engine.photoFormatKind.rawValue) · \(engine.photoResolution.label)")
-                            .font(.system(size: 11, weight: .semibold, design: .default))
-                            .monospacedDigit()
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.vulpesMuted)
+                    Group {
+                        if isLandscape {
+                            VStack(spacing: 1) {
+                                Text(engine.photoFormatKind.rawValue)
+                                    .font(.system(size: 9, weight: .bold))
+                                Text(engine.photoResolution.label)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundColor(.vulpesAmber)
+                            }
+                            .frame(width: 52, height: 38)
+                        } else {
+                            HStack(spacing: 5) {
+                                Text("\(engine.photoFormatKind.rawValue) · \(engine.photoResolution.label)")
+                                    .font(.system(size: 11, weight: .semibold, design: .default))
+                                    .monospacedDigit()
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.vulpesMuted)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: VulpesMetrics.pillHeight)
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: VulpesMetrics.pillHeight)
                     .background(Color.vulpesHUD)
                     .foregroundColor(.white)
                     .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
                     .clipShape(Capsule())
+                    .rotationEffect(rotationAngle)
                     .frame(minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Format and Resolution")
@@ -85,6 +102,7 @@ struct PhotoTopStatusBar: View {
                     .foregroundColor(evActive || showMeterPopover ? .black : .white)
                     .overlay(Capsule().stroke(evActive || showMeterPopover ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                     .clipShape(Capsule())
+                    .rotationEffect(rotationAngle)
                     .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Exposure Meter and Histogram")
@@ -106,10 +124,12 @@ struct PhotoTopStatusBar: View {
                     .foregroundColor(isOn ? .black : .white)
                     .overlay(Capsule().stroke(isOn ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                     .clipShape(Capsule())
+                    .rotationEffect(rotationAngle)
                     .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Flash \(engine.flashMode.rawValue)")
             }
+            .padding(.top, isLandscape ? 14 : 0)
 
             // Contextual Hardware Exposure Meter + Labeled RGB Histogram Drawer (Progressive Disclosure)
             if showMeterPopover {

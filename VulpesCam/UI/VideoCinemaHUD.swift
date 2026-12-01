@@ -9,9 +9,12 @@ struct VideoCinemaHUD: View {
     @ObservedObject var engine: CameraEngine
     @ObservedObject var audioMonitor: AudioMonitorService
     @ObservedObject var tentacleSync: TentacleSyncService
+    var rotationAngle: Angle = .zero
 
     @State private var expandedDrawer: CinemaDrawer?
     let onOpenPhotos: () -> Void
+
+    private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
 
     enum CinemaDrawer {
         case audio
@@ -22,6 +25,7 @@ struct VideoCinemaHUD: View {
         VStack(spacing: 8) {
             // Top Telemetry Strip
             topTelemetryStrip
+                .padding(.top, isLandscape ? 14 : 0)
 
             // Timecode + Storage Countdown + Stealth Orientation Lock Row
             HStack(spacing: 8) {
@@ -123,6 +127,7 @@ struct VideoCinemaHUD: View {
                 selectedLens: engine.selectedLens,
                 displayZoomFactor: engine.displayZoomFactor,
                 macroMode: engine.macroMode,
+                rotationAngle: rotationAngle,
                 onSelectLens: { engine.selectLens($0) },
                 onSelectMacroMode: { engine.setMacroMode($0) }
             )
@@ -130,6 +135,7 @@ struct VideoCinemaHUD: View {
             // PHOTO / VIDEO Mode Switch
             CaptureFormatBar(
                 selectedMode: engine.captureFormat.mode,
+                rotationAngle: rotationAngle,
                 onSelectMode: { engine.setCaptureMode($0) }
             )
 
@@ -155,6 +161,7 @@ struct VideoCinemaHUD: View {
                         }
                     }
                     .overlay(Circle().stroke(Color.vulpesBorder, lineWidth: 1.5))
+                    .rotationEffect(rotationAngle)
                 }
 
                 // Cinema Record Button
@@ -172,6 +179,7 @@ struct VideoCinemaHUD: View {
                                 height: engine.isRecordingVideo ? 28 : 58
                             )
                     }
+                    .rotationEffect(rotationAngle)
                 }
 
                 Button {
@@ -187,7 +195,8 @@ struct VideoCinemaHUD: View {
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                     }
                     .foregroundColor(expandedDrawer == .isoWB ? .vulpesAmber : .white)
-                    .frame(width: 50)
+                    .frame(width: 50, height: 50)
+                    .rotationEffect(rotationAngle)
                 }
             }
             .padding(.top, 2)
@@ -299,6 +308,8 @@ struct VideoCinemaHUD: View {
         .background(Color.vulpesHUD)
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.vulpesBorder, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 7))
+        .rotationEffect(rotationAngle)
+        .padding(.vertical, isLandscape ? 8 : 0)
     }
 
     private var audioMixerDrawer: some View {

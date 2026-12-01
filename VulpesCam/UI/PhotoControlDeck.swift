@@ -8,6 +8,7 @@ import SwiftUI
 /// - Balanced primary shutter row (Thumbnail | Two-Stage Shutter | Reset)
 struct PhotoControlDeck: View {
     @ObservedObject var engine: CameraEngine
+    var rotationAngle: Angle = .zero
     @State private var activeParameter: ManualParameter?
     @State private var lastFocusTickStep: Int = 0
     @State private var isPressingShutter = false
@@ -15,6 +16,7 @@ struct PhotoControlDeck: View {
     let onOpenPhotos: () -> Void
 
     private let orderedParameters: [ManualParameter] = [.shutter, .iso, .wb, .focus, .ev]
+    private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -53,6 +55,7 @@ struct PhotoControlDeck: View {
                         .foregroundColor(isManual ? .black : .vulpesAmber)
                         .overlay(Capsule().stroke(isManual ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                         .clipShape(Capsule())
+                        .rotationEffect(rotationAngle)
                         .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
 
@@ -69,6 +72,7 @@ struct PhotoControlDeck: View {
                     Spacer(minLength: 0)
                 }
             }
+            .padding(.vertical, isLandscape && isManual ? 10 : 0)
             .padding(.horizontal, VulpesMetrics.horizontalMargin)
 
             // Lens & Macro Row
@@ -76,6 +80,7 @@ struct PhotoControlDeck: View {
                 selectedLens: engine.selectedLens,
                 displayZoomFactor: engine.displayZoomFactor,
                 macroMode: engine.macroMode,
+                rotationAngle: rotationAngle,
                 onSelectLens: { engine.selectLens($0) },
                 onSelectMacroMode: { engine.setMacroMode($0) }
             )
@@ -83,6 +88,7 @@ struct PhotoControlDeck: View {
             // PHOTO / VIDEO Mode Switcher
             CaptureFormatBar(
                 selectedMode: engine.captureFormat.mode,
+                rotationAngle: rotationAngle,
                 onSelectMode: { engine.setCaptureMode($0) }
             )
 
@@ -101,6 +107,7 @@ struct PhotoControlDeck: View {
                     }
                     .foregroundColor(engine.isHalfPressLocked ? .vulpesAmber : .vulpesMuted)
                     .frame(width: 46, height: 46)
+                    .rotationEffect(rotationAngle)
                 }
                 .accessibilityLabel("Reset Manual Settings")
 
@@ -108,6 +115,7 @@ struct PhotoControlDeck: View {
 
                 // Two-Stage Shutter Button
                 twoStageShutterButton
+                    .rotationEffect(rotationAngle)
 
                 Spacer()
 
@@ -132,6 +140,7 @@ struct PhotoControlDeck: View {
                         }
                     }
                     .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                    .rotationEffect(rotationAngle)
                     .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Open Apple Photos")
@@ -163,6 +172,7 @@ struct PhotoControlDeck: View {
                 )
             )
             .clipShape(Capsule())
+            .rotationEffect(rotationAngle)
             .frame(minHeight: VulpesMetrics.minHitTarget)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {

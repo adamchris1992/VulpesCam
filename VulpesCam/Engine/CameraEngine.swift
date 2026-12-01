@@ -926,8 +926,13 @@ final class CameraEngine: NSObject, ObservableObject {
         let resolution = photoResolution
         let currentFlash = flashMode
         let hw = hardware
+        let captureAngle = DeviceOrientationObserver.videoRotationAngle(for: UIDevice.current.orientation)
 
         hw.sessionQueue.async { [weak self] in
+            if let photoConnection = hw.photoOutput.connection(with: .video),
+               photoConnection.isVideoRotationAngleSupported(captureAngle) {
+                photoConnection.videoRotationAngle = captureAngle
+            }
             let settings = Self.buildPhotoSettings(
                 for: formatKind,
                 resolution: resolution,
@@ -1079,6 +1084,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
         let preset = videoCodecPreset
         let stealth = stealthOrientationLock
+        let captureAngle = DeviceOrientationObserver.videoRotationAngle(for: UIDevice.current.orientation)
         hw.sessionQueue.async { [weak self] in
             guard let self else { return }
             Self.attachAudioInputAndMeterOutput(to: hw, delegate: self)
@@ -1088,7 +1094,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 let availableCodecs = hw.movieOutput.availableVideoCodecTypes
                 let chosenCodec = availableCodecs.contains(desiredCodec) ? desiredCodec : .hevc
                 hw.movieOutput.setOutputSettings([AVVideoCodecKey: chosenCodec], for: connection)
-                let targetAngle: CGFloat = stealth ? 0 : 90
+                let targetAngle: CGFloat = stealth ? 0 : captureAngle
                 if connection.isVideoRotationAngleSupported(targetAngle) {
                     connection.videoRotationAngle = targetAngle
                 }

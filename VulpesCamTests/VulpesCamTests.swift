@@ -155,4 +155,17 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(center.x, 0.5, accuracy: 0.001)
         XCTAssertEqual(center.y, 0.5, accuracy: 0.001)
     }
+
+    @MainActor
+    func testDeviceOrientationAngles() {
+        XCTAssertEqual(DeviceOrientationObserver.rotationAngle(for: .portrait).degrees, 0, accuracy: 0.01)
+        XCTAssertEqual(DeviceOrientationObserver.rotationAngle(for: .landscapeLeft).degrees, 90, accuracy: 0.01)
+        XCTAssertEqual(DeviceOrientationObserver.rotationAngle(for: .landscapeRight).degrees, -90, accuracy: 0.01)
+        XCTAssertEqual(DeviceOrientationObserver.rotationAngle(for: .portraitUpsideDown).degrees, 180, accuracy: 0.01)
+
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .portrait), 90, accuracy: 0.01)
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .landscapeLeft), 0, accuracy: 0.01)
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .landscapeRight), 180, accuracy: 0.01)
+        XCTAssertFalse(DeviceOrientationObserver.isValidInterfaceOrientation(.faceUp))
+    }
 }

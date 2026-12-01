@@ -21,3 +21,14 @@ enum VulpesMetrics {
     static let cornerRadius: CGFloat = 10
     static let horizontalMargin: CGFloat = 16
 }
+
+extension View {
+    /// Rotates a HUD control in place to stay upright relative to gravity,
+    /// adding optional vertical breathing room in landscape so rotated wide pills don't clip.
+    func uprightInPlace(_ angle: Angle, landscapeVerticalPad: CGFloat = 0) -> some View {
+        let isLandscape = abs(angle.degrees) == 90
+        return self
+            .rotationEffect(angle)
+            .padding(.vertical, isLandscape ? landscapeVerticalPad : 0)
+    }
+}

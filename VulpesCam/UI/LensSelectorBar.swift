@@ -4,11 +4,14 @@ struct LensSelectorBar: View {
     let selectedLens: LensOption
     let displayZoomFactor: CGFloat
     let macroMode: MacroMode
+    var rotationAngle: Angle = .zero
     let onSelectLens: (LensOption) -> Void
     let onSelectMacroMode: (MacroMode) -> Void
 
     @State private var isZoomExpanded = false
     @State private var isMacroExpanded = false
+
+    private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -32,6 +35,7 @@ struct LensSelectorBar: View {
                                     .foregroundColor(selected ? .black : .white)
                                     .overlay(Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                                     .clipShape(Capsule())
+                                    .rotationEffect(rotationAngle)
                                     .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                             }
                         }
@@ -53,6 +57,7 @@ struct LensSelectorBar: View {
                         .foregroundColor(.vulpesAmber)
                         .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
                         .clipShape(Capsule())
+                        .rotationEffect(rotationAngle)
                         .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Zoom Level")
@@ -78,6 +83,7 @@ struct LensSelectorBar: View {
                                 .foregroundColor(selected ? .black : .white)
                                 .overlay(Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                                 .clipShape(Capsule())
+                                .rotationEffect(rotationAngle)
                                 .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                         }
                     }
@@ -102,11 +108,13 @@ struct LensSelectorBar: View {
                     .foregroundColor(isOn ? .black : .white)
                     .overlay(Capsule().stroke(isOn ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
                     .clipShape(Capsule())
+                    .rotationEffect(rotationAngle)
                     .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
                 }
                 .accessibilityLabel("Macro Mode")
             }
         }
+        .padding(.vertical, isLandscape ? 8 : 0)
         .padding(.horizontal, VulpesMetrics.horizontalMargin)
     }
 

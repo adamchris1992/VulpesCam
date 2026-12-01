@@ -3,6 +3,7 @@ import UIKit
 
 struct ContentView: View {
     @ObservedObject var engine: CameraEngine
+    @StateObject private var orientationObserver = DeviceOrientationObserver()
     @State private var isPinching = false
     @State private var isVideoHUDHidden = false
     @State private var verticalSwipeBaseEV: Float = 0
@@ -36,12 +37,14 @@ struct ContentView: View {
                 .simultaneousGesture(viewfinderVerticalSwipeGesture)
 
             // Dual-Personality HUD
+            let angle = orientationObserver.uiRotationAngle
             if engine.captureFormat.isVideo {
                 if !isVideoHUDHidden {
                     VideoCinemaHUD(
                         engine: engine,
                         audioMonitor: engine.audioMonitor,
                         tentacleSync: engine.tentacleSync,
+                        rotationAngle: angle,
                         onOpenPhotos: openPhotoGallery
                     )
                     .padding(.vertical, 10)
@@ -56,18 +59,19 @@ struct ContentView: View {
                             .padding(.vertical, 5)
                             .background(Color.vulpesHUD)
                             .clipShape(Capsule())
+                            .rotationEffect(angle)
                             .padding(.bottom, 16)
                     }
                 }
             } else {
                 VStack(spacing: 10) {
-                    PhotoTopStatusBar(engine: engine)
+                    PhotoTopStatusBar(engine: engine, rotationAngle: angle)
 
                     statusAndErrorBanners
 
                     Spacer()
 
-                    PhotoControlDeck(engine: engine, onOpenPhotos: openPhotoGallery)
+                    PhotoControlDeck(engine: engine, rotationAngle: angle, onOpenPhotos: openPhotoGallery)
                 }
                 .padding(.top, 6)
                 .padding(.bottom, 10)
@@ -84,6 +88,7 @@ struct ContentView: View {
                     .background(Color.vulpesHUD)
                     .overlay(Capsule().stroke(Color.vulpesActiveBorder, lineWidth: 1))
                     .clipShape(Capsule())
+                    .rotationEffect(angle)
             }
         }
         .preferredColorScheme(.dark)
