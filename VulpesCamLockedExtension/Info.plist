@@ -13,7 +13,7 @@
 	<key>EXAppExtensionAttributes</key>
 	<dict>
 		<key>EXExtensionPointIdentifier</key>
-		<string>com.apple.camera.lock-screen</string>
+		<string>com.apple.locked-camera-capture</string>
 	</dict>
 </dict>
 </plist>
