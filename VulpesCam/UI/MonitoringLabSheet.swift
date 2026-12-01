@@ -107,12 +107,22 @@ struct MonitoringLabSheet: View {
                             .foregroundColor(.vulpesAmber)
                     }
 
-                    HStack(spacing: 10) {
-                        Button("Built-in Film 709") {
-                            engine.applyBuiltInLUT()
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(engine.bundledLUTs, id: \.name) { lut in
+                                let isSelected = engine.monitoring.activeLUTName == lut.name
+                                Button(lut.name) {
+                                    engine.selectBundledLUT(lut)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(isSelected ? .vulpesAmber : Color(white: 0.22))
+                                .foregroundColor(isSelected ? .black : .white)
+                            }
                         }
-                        .buttonStyle(.bordered)
+                        .padding(.vertical, 2)
+                    }
 
+                    HStack(spacing: 10) {
                         Button("Import .cube") {
                             showLUTImporter = true
                         }
@@ -217,5 +227,8 @@ struct MonitoringLabSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            engine.loadBundledLUTsIfNeeded()
+        }
     }
 }

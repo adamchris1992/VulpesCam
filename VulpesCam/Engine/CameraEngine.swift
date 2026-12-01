@@ -85,6 +85,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     // Stage 3 Monitoring, Color Science & External Storage
     @Published var monitoring = MonitoringSettings()
+    @Published private(set) var bundledLUTs: [ParsedCubeLUT] = [CubeLUTParser.builtInRec709LUT()]
     private(set) var activeLUT: ParsedCubeLUT?
 
     @Published var statusMessage: String?
@@ -1247,9 +1248,24 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func applyBuiltInLUT() {
         let lut = CubeLUTParser.builtInRec709LUT()
+        selectBundledLUT(lut)
+    }
+
+    func loadBundledLUTsIfNeeded() {
+        guard bundledLUTs.count <= 1 else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let loaded = CubeLUTParser.loadBundledLUTs()
+            Task { @MainActor [weak self] in
+                self?.bundledLUTs = loaded
+            }
+        }
+    }
+
+    func selectBundledLUT(_ lut: ParsedCubeLUT) {
         activeLUT = lut
         monitoring.activeLUTName = lut.name
         updateMonitoring(monitoring)
+        statusMessage = "Loaded LUT: \(lut.name)"
     }
 
     func importCubeLUT(from url: URL) {

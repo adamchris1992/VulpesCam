@@ -113,4 +113,24 @@ public enum CubeLUTParser {
         let data = floats.withUnsafeBufferPointer { Data(buffer: $0) }
         return ParsedCubeLUT(name: "Vulpes Film 709", dimension: dim, data: data)
     }
+
+    /// Loads all `.cube` LUT files bundled in the app alongside the built-in `Vulpes Film 709` LUT.
+    public static func loadBundledLUTs(bundle: Bundle = .main) -> [ParsedCubeLUT] {
+        var results: [ParsedCubeLUT] = [builtInRec709LUT()]
+        let flatURLs = bundle.urls(forResourcesWithExtension: "cube", subdirectory: nil) ?? []
+        let subURLs = bundle.urls(forResourcesWithExtension: "cube", subdirectory: "luts") ?? []
+        var seen = Set<String>()
+        let allURLs = (flatURLs + subURLs).filter { seen.insert($0.lastPathComponent).inserted }
+        for url in allURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            if let contents = try? String(contentsOf: url, encoding: .utf8) {
+                let fallbackName = url.deletingPathExtension().lastPathComponent
+                    .replacingOccurrences(of: "-", with: " ")
+                    .capitalized
+                if let parsed = try? parse(contents: contents, name: fallbackName) {
+                    results.append(parsed)
+                }
+            }
+        }
+        return results
+    }
 }

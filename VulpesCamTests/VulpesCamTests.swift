@@ -190,6 +190,9 @@ final class VulpesCamTests: XCTestCase {
         let builtIn = CubeLUTParser.builtInRec709LUT()
         XCTAssertEqual(builtIn.dimension, 16)
         XCTAssertEqual(builtIn.data.count, 16 * 16 * 16 * 4 * MemoryLayout<Float>.size)
+
+        let bundled = CubeLUTParser.loadBundledLUTs()
+        XCTAssertGreaterThanOrEqual(bundled.count, 5)
     }
 
     func testMonitoringSettingsAndAccessoryProfiles() {
