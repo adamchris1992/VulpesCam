@@ -15,7 +15,7 @@ struct VulpesCamControlBundle: WidgetBundle {
 struct VulpesCamLockControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "com.vulpes.vulpescam.lock-camera-control") {
-            ControlWidgetButton(action: VulpesCaptureIntent()) {
+            ControlWidgetButton(action: OpenVulpesCamIntent()) {
                 Label("VulpesCam", systemImage: "camera.aperture")
             }
         }
