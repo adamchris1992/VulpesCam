@@ -80,6 +80,7 @@ targets:
         CFBundleDisplayName: VulpesCam
         NSCameraUsageDescription: "VulpesCam requires camera access to capture photos from the Lock Screen."
         NSMicrophoneUsageDescription: "VulpesCam requires microphone access for video capture."
+        NSPhotoLibraryUsageDescription: "VulpesCam saves Lock Screen captures directly to your Apple Photos library."
         NSPhotoLibraryAddUsageDescription: "VulpesCam saves Lock Screen captures directly to your Apple Photos library."
         EXAppExtensionAttributes:
           EXExtensionPointIdentifier: com.apple.locked-camera-capture

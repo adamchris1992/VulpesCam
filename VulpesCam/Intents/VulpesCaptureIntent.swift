@@ -14,6 +14,7 @@ struct VulpesCaptureIntent: CameraCaptureIntent {
 
     static let title: LocalizedStringResource = "Open VulpesCam"
     static let description = IntentDescription("Launch VulpesCam directly from the Lock Screen, Control Center, or Action Button.")
+    static let openAppWhenRun: Bool = true
 
     @MainActor
     func perform() async throws -> some IntentResult {

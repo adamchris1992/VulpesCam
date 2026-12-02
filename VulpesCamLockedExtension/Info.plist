@@ -8,6 +8,8 @@
 	<string>VulpesCam requires camera access to capture photos from the Lock Screen.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>VulpesCam requires microphone access for video capture.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>VulpesCam saves Lock Screen captures directly to your Apple Photos library.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>VulpesCam saves Lock Screen captures directly to your Apple Photos library.</string>
 	<key>EXAppExtensionAttributes</key>

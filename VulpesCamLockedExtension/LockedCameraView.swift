@@ -21,7 +21,8 @@ struct LockedCameraView: View {
             HardwareShutterView {
                 controller.capturePhoto()
             }
-            .frame(width: 0, height: 0)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             VStack {
                 HStack {

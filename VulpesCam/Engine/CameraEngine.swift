@@ -1412,6 +1412,10 @@ final class CameraEngine: NSObject, ObservableObject {
     // MARK: - Stage 4 Custom Shooting Banks (C1 / C2 / C3)
 
     func recallPreset(_ bank: PresetBankID) {
+        if activePresetBank == bank {
+            clearActivePreset(named: bank)
+            return
+        }
         guard let preset = presetBanks[bank] else { return }
         activePresetBank = bank
         activeISOCeiling = preset.isoCeiling
@@ -1492,7 +1496,38 @@ final class CameraEngine: NSObject, ObservableObject {
         presetBanks[bank] = ShootingPreset.factoryDefault(for: bank)
         saveRetainedPreferences()
         if activePresetBank == bank {
-            recallPreset(bank)
+            clearActivePreset(named: bank)
+        }
+    }
+
+    func clearActivePreset(named bank: PresetBankID? = nil) {
+        activePresetBank = nil
+        activeISOCeiling = nil
+        antiShakeShutterEnabled = false
+        activeShutterFloorSeconds = nil
+
+        cameraPosition = .back
+        selectedLens = .wide24
+        displayZoomFactor = 1.0
+        macroMode = .auto
+
+        photoFormatKind = .heif
+        photoResolution = .mp12
+        selectCaptureFormat(.heif)
+
+        updateExposure(ExposureSettings())
+
+        activeLUT = nil
+        let defaultMonitoring = MonitoringSettings()
+        setColorProfile(defaultMonitoring.colorProfile)
+        updateMonitoring(defaultMonitoring)
+        reconfigureActiveDevice()
+        saveRetainedPreferences()
+        HapticsManager.shared.detent()
+        if let bank {
+            statusMessage = "\(bank.rawValue) off · Defaults restored"
+        } else {
+            statusMessage = "Defaults restored"
         }
     }
 
