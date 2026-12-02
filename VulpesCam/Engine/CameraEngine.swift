@@ -88,6 +88,17 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published private(set) var bundledLUTs: [ParsedCubeLUT] = [CubeLUTParser.builtInRec709LUT()]
     private(set) var activeLUT: ParsedCubeLUT?
 
+    // Stage 4 Custom Shooting Banks (C1 / C2 / C3) & Astro / Intervalometer
+    @Published private(set) var presetBanks: [PresetBankID: ShootingPreset] = ShootingPreset.factoryDefaults
+    @Published private(set) var activePresetBank: PresetBankID?
+    @Published private(set) var activeISOCeiling: Float?
+    @Published private(set) var antiShakeShutterEnabled: Bool = false
+    @Published private(set) var activeShutterFloorSeconds: Double?
+    @Published var astro = AstroSettings()
+    @Published private(set) var isIntervalometerRunning: Bool = false
+    @Published private(set) var intervalometerShotCount: Int = 0
+    @Published private(set) var intervalometerCountdownSeconds: Double = 0
+
     @Published var statusMessage: String?
     @Published var errorMessage: String?
 
@@ -97,6 +108,7 @@ final class CameraEngine: NSObject, ObservableObject {
     let tentacleSync = TentacleSyncService()
     let motionLevel = MotionLevelService()
     let externalStorage = ExternalStorageService()
+    private let persistence = SessionPersistence()
 
     var viewfinderRenderer: MetalViewfinderRenderer? {
         hardware.viewfinderRenderer
@@ -108,6 +120,9 @@ final class CameraEngine: NSObject, ObservableObject {
     private let photoLibraryService = PhotoLibraryService()
     private var bulbTimer: Timer?
     private var bulbStartTimestamp: CFAbsoluteTime = 0
+    private var intervalometerTimer: Timer?
+    private var nextIntervalShotTimestamp: CFAbsoluteTime = 0
+    private var savedScreenBrightness: CGFloat?
     private var telemetryTimer: Timer?
     private var recordingStartTimestamp: CFAbsoluteTime?
     private var activePhotoDelegates: [Int64: PhotoCaptureCoordinator] = [:]
@@ -126,6 +141,9 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         }
         hardware.viewfinderRenderer = renderer
+
+        restoreRetainedPreferences()
+        loadBundledLUTsIfNeeded()
     }
 
     // MARK: - Lifecycle & Cold-Start Pipeline
@@ -360,6 +378,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func cycleFlashMode() {
         flashMode = flashMode.next()
+        saveRetainedPreferences()
         HapticsManager.shared.detent()
         if captureFormat.isVideo {
             applyVideoTorchIfNeeded()
@@ -408,6 +427,7 @@ final class CameraEngine: NSObject, ObservableObject {
     func setMacroMode(_ mode: MacroMode) {
         macroMode = mode
         displayZoomFactor = Self.displayZoom(for: selectedLens)
+        saveRetainedPreferences()
         HapticsManager.shared.detent()
         reconfigureActiveDevice()
     }
@@ -826,6 +846,7 @@ final class CameraEngine: NSObject, ObservableObject {
         if kind == .p0RAW && photoResolution == .mp24 {
             photoResolution = .mp12
         }
+        saveRetainedPreferences()
         HapticsManager.shared.detent()
         switch kind {
         case .heif:
@@ -837,6 +858,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func selectPhotoResolution(_ res: PhotoResolution) {
         photoResolution = res
+        saveRetainedPreferences()
         HapticsManager.shared.detent()
         if photoFormatKind.includesRAW {
             selectCaptureFormat(res == .mp48 ? .proRAW48 : .proRAW12)
@@ -846,6 +868,7 @@ final class CameraEngine: NSObject, ObservableObject {
     func selectCaptureFormat(_ format: CaptureFormat) {
         let previousMode = captureFormat.mode
         captureFormat = format
+        saveRetainedPreferences()
 
         guard format.mode != previousMode else { return }
         let hw = hardware
@@ -896,6 +919,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     func setVideoFrameRate(_ fps: VideoFrameRate) {
         videoFrameRate = fps
+        saveRetainedPreferences()
         HapticsManager.shared.detent()
 
         if exposure.isShutterAngleLocked {
@@ -1213,6 +1237,7 @@ final class CameraEngine: NSObject, ObservableObject {
         monitoring = updated
         motionLevel.setEnabled(updated.horizonLevelEnabled)
         hardware.viewfinderRenderer?.updateMonitoring(updated, lut: activeLUT)
+        saveRetainedPreferences()
         HapticsManager.shared.tick()
     }
 
@@ -1256,7 +1281,13 @@ final class CameraEngine: NSObject, ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let loaded = CubeLUTParser.loadBundledLUTs()
             Task { @MainActor [weak self] in
-                self?.bundledLUTs = loaded
+                guard let self else { return }
+                self.bundledLUTs = loaded
+                if let targetName = self.monitoring.activeLUTName,
+                   let match = loaded.first(where: { $0.name == targetName }) {
+                    self.activeLUT = match
+                    self.hardware.viewfinderRenderer?.updateMonitoring(self.monitoring, lut: match)
+                }
             }
         }
     }
@@ -1282,7 +1313,266 @@ final class CameraEngine: NSObject, ObservableObject {
             updateMonitoring(monitoring)
             statusMessage = "Loaded LUT: \(lut.name)"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "Failed to load .cube LUT: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Stage 4 Persistence & Inactivity Reset
+
+    private func restoreRetainedPreferences() {
+        let retained = persistence.loadRetainedPreferences()
+        photoFormatKind = retained.photoFormatKind
+        photoResolution = retained.photoResolution
+        videoCodecPreset = retained.videoCodecPreset
+        videoFrameRate = retained.videoFrameRate
+        flashMode = retained.flashMode
+        macroMode = retained.macroMode
+        monitoring = retained.monitoring
+
+        var banks = ShootingPreset.factoryDefaults
+        for (rawKey, preset) in retained.presetBanks {
+            if let bankID = PresetBankID(rawValue: rawKey) {
+                banks[bankID] = preset
+            }
+        }
+        presetBanks = banks
+
+        if retained.captureMode == .video {
+            captureFormat = (retained.videoCodecPreset == .proRes422HQ || retained.videoCodecPreset == .proResRAW)
+                ? .video4KProRes
+                : .video4KHEVC
+        } else {
+            switch retained.photoFormatKind {
+            case .heif:
+                captureFormat = .heif
+            case .proRAW, .p0RAW, .rawPlusHEIF:
+                captureFormat = retained.photoResolution == .mp48 ? .proRAW48 : .proRAW12
+            }
+        }
+
+        if let lutName = retained.monitoring.activeLUTName {
+            if lutName == CubeLUTParser.builtInRec709LUT().name {
+                activeLUT = CubeLUTParser.builtInRec709LUT()
+            }
+        }
+        hardware.viewfinderRenderer?.updateMonitoring(monitoring, lut: activeLUT)
+
+        // Ephemeral state (exposure & zoom) always starts at normal defaults if inactive >= 5 min
+        if persistence.shouldResetEphemeralState() {
+            exposure = ExposureSettings()
+            selectedLens = .wide24
+            displayZoomFactor = 1.0
+        }
+    }
+
+    func saveRetainedPreferences() {
+        var encodedBanks: [String: ShootingPreset] = [:]
+        for (bankID, preset) in presetBanks {
+            encodedBanks[bankID.rawValue] = preset
+        }
+        let prefs = RetainedCameraPreferences(
+            captureMode: captureFormat.mode,
+            photoFormatKind: photoFormatKind,
+            photoResolution: photoResolution,
+            videoCodecPreset: videoCodecPreset,
+            videoFrameRate: videoFrameRate,
+            flashMode: flashMode,
+            macroMode: macroMode,
+            monitoring: monitoring,
+            presetBanks: encodedBanks
+        )
+        persistence.saveRetainedPreferences(prefs)
+    }
+
+    func recordBackgroundTimestamp() {
+        persistence.recordBackgroundTimestamp()
+        restoreBrightnessIfNeeded()
+    }
+
+    func handleForegroundReturn() {
+        if persistence.shouldResetEphemeralState() {
+            exposure = ExposureSettings()
+            selectedLens = .wide24
+            displayZoomFactor = 1.0
+            cameraPosition = .back
+            activePresetBank = nil
+            activeISOCeiling = nil
+            antiShakeShutterEnabled = false
+            activeShutterFloorSeconds = nil
+            focusPoint = nil
+            exposurePoint = nil
+            isSplitReticle = false
+            reconfigureActiveDevice()
+        }
+        if astro.isBlackoutEnabled {
+            applyAstroBrightness()
+        }
+    }
+
+    // MARK: - Stage 4 Custom Shooting Banks (C1 / C2 / C3)
+
+    func recallPreset(_ bank: PresetBankID) {
+        guard let preset = presetBanks[bank] else { return }
+        activePresetBank = bank
+        activeISOCeiling = preset.isoCeiling
+        antiShakeShutterEnabled = preset.antiShakeShutter
+        activeShutterFloorSeconds = preset.shutterFloorSeconds
+
+        cameraPosition = .back
+        selectedLens = preset.selectedLens
+        displayZoomFactor = Self.displayZoom(for: preset.selectedLens)
+        macroMode = preset.macroMode
+
+        photoFormatKind = preset.photoFormatKind
+        photoResolution = preset.photoResolution
+        videoCodecPreset = preset.videoCodecPreset
+        videoFrameRate = preset.videoFrameRate
+
+        if preset.captureMode == .video {
+            selectCaptureFormat((preset.videoCodecPreset == .proRes422HQ || preset.videoCodecPreset == .proResRAW) ? .video4KProRes : .video4KHEVC)
+        } else {
+            selectPhotoFormat(preset.photoFormatKind)
+        }
+
+        var nextExp = preset.exposure
+        if let ceiling = preset.isoCeiling {
+            nextExp.iso = min(nextExp.iso, ceiling)
+        }
+        if let floor = preset.shutterFloorSeconds,
+           case .seconds(let s) = nextExp.shutterSpeed,
+           s > floor {
+            nextExp.shutterSpeed = .seconds(floor)
+        }
+        updateExposure(nextExp)
+
+        // Apply monitoring & LUT
+        if let lutName = preset.monitoring.activeLUTName {
+            if let match = bundledLUTs.first(where: { $0.name == lutName }) {
+                activeLUT = match
+            } else if lutName == CubeLUTParser.builtInRec709LUT().name {
+                activeLUT = CubeLUTParser.builtInRec709LUT()
+            }
+        } else {
+            activeLUT = nil
+        }
+        setColorProfile(preset.monitoring.colorProfile)
+        updateMonitoring(preset.monitoring)
+        reconfigureActiveDevice()
+        saveRetainedPreferences()
+        HapticsManager.shared.detent()
+        statusMessage = "\(bank.rawValue): \(preset.name)"
+    }
+
+    func saveCurrentToPreset(_ bank: PresetBankID) {
+        let existingName = presetBanks[bank]?.name ?? bank.defaultTitle
+        let snapshot = ShootingPreset(
+            id: bank,
+            name: existingName,
+            captureMode: captureFormat.mode,
+            photoFormatKind: photoFormatKind,
+            photoResolution: photoResolution,
+            videoCodecPreset: videoCodecPreset,
+            videoFrameRate: videoFrameRate,
+            exposure: exposure,
+            isoCeiling: activeISOCeiling,
+            antiShakeShutter: antiShakeShutterEnabled,
+            shutterFloorSeconds: activeShutterFloorSeconds,
+            selectedLens: selectedLens,
+            macroMode: macroMode,
+            monitoring: monitoring
+        )
+        presetBanks[bank] = snapshot
+        activePresetBank = bank
+        saveRetainedPreferences()
+        HapticsManager.shared.detent()
+        statusMessage = "Saved current settings to \(bank.rawValue)"
+    }
+
+    func resetPresetToDefault(_ bank: PresetBankID) {
+        presetBanks[bank] = ShootingPreset.factoryDefault(for: bank)
+        saveRetainedPreferences()
+        if activePresetBank == bank {
+            recallPreset(bank)
+        }
+    }
+
+    // MARK: - Stage 4 True Blackout / Astrophotography Mode & Intervalometer
+
+    func toggleAstroBlackout() {
+        astro.isBlackoutEnabled.toggle()
+        HapticsManager.shared.detent()
+        if astro.isBlackoutEnabled {
+            applyAstroBrightness()
+            statusMessage = "Astro Blackout Mode ON"
+        } else {
+            restoreBrightnessIfNeeded()
+            setFocusLoupe(active: false)
+            stopIntervalometer()
+            statusMessage = "Astro Blackout Mode OFF"
+        }
+    }
+
+    func engageInfinityFocusLoupe() {
+        var updated = exposure
+        updated.isManualFocus = true
+        updated.focusPosition = 1.0
+        updateExposure(updated)
+        setFocusLoupe(active: true, zoom: 4.0)
+        HapticsManager.shared.detent()
+        statusMessage = "4x Infinity Focus Loupe"
+    }
+
+    func startIntervalometer() {
+        guard !isIntervalometerRunning else { return }
+        isIntervalometerRunning = true
+        intervalometerShotCount = 0
+        triggerIntervalShot()
+
+        intervalometerTimer?.invalidate()
+        intervalometerTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isIntervalometerRunning else { return }
+                let remaining = self.nextIntervalShotTimestamp - CFAbsoluteTimeGetCurrent()
+                if remaining <= 0 {
+                    if self.astro.totalShots > 0 && self.intervalometerShotCount >= self.astro.totalShots {
+                        self.stopIntervalometer()
+                        self.statusMessage = "Intervalometer complete (\(self.intervalometerShotCount) shots)"
+                    } else {
+                        self.triggerIntervalShot()
+                    }
+                } else {
+                    self.intervalometerCountdownSeconds = remaining
+                }
+            }
+        }
+    }
+
+    func stopIntervalometer() {
+        intervalometerTimer?.invalidate()
+        intervalometerTimer = nil
+        isIntervalometerRunning = false
+        intervalometerCountdownSeconds = 0
+    }
+
+    private func triggerIntervalShot() {
+        intervalometerShotCount += 1
+        nextIntervalShotTimestamp = CFAbsoluteTimeGetCurrent() + astro.intervalSeconds
+        intervalometerCountdownSeconds = astro.intervalSeconds
+        capturePhoto()
+        HapticsManager.shared.tick()
+    }
+
+    private func applyAstroBrightness() {
+        if savedScreenBrightness == nil {
+            savedScreenBrightness = UIScreen.main.brightness
+        }
+        UIScreen.main.brightness = 0.0
+    }
+
+    private func restoreBrightnessIfNeeded() {
+        if let saved = savedScreenBrightness {
+            UIScreen.main.brightness = saved
+            savedScreenBrightness = nil
         }
     }
 

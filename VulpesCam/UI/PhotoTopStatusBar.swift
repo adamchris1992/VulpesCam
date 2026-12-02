@@ -98,6 +98,9 @@ struct PhotoTopStatusBar: View {
 
                 Spacer(minLength: 4)
 
+                // Stage 4 Custom Shooting Banks (C1 / C2 / C3) & Astro Blackout
+                PresetBankMenu(engine: engine, rotationAngle: rotationAngle)
+
                 // Stage 3 Monitoring & Color Lab Pill
                 if let onOpenMonitoring {
                     let assistActive = engine.monitoring.focusPeakingEnabled ||

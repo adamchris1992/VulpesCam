@@ -59,48 +59,63 @@ struct ContentView: View {
 
             // Dual-Personality HUD
             let angle = orientationObserver.uiRotationAngle
-            if engine.captureFormat.isVideo {
-                if !isVideoHUDHidden {
-                    VideoCinemaHUD(
-                        engine: engine,
-                        audioMonitor: engine.audioMonitor,
-                        tentacleSync: engine.tentacleSync,
-                        rotationAngle: angle,
-                        onOpenPhotos: openPhotoGallery,
-                        onOpenMonitoring: { showMonitoringLab = true }
-                    )
-                    .padding(.vertical, 10)
-                    .transition(.opacity)
-                } else {
-                    VStack {
-                        Spacer()
-                        Text("SWIPE TO SHOW HUD")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(.vulpesAmber.opacity(0.75))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(Color.vulpesHUD)
-                            .clipShape(Capsule())
-                            .rotationEffect(angle)
-                            .padding(.bottom, 16)
+            Group {
+                if engine.captureFormat.isVideo {
+                    if !isVideoHUDHidden {
+                        VideoCinemaHUD(
+                            engine: engine,
+                            audioMonitor: engine.audioMonitor,
+                            tentacleSync: engine.tentacleSync,
+                            rotationAngle: angle,
+                            onOpenPhotos: openPhotoGallery,
+                            onOpenMonitoring: { showMonitoringLab = true }
+                        )
+                        .padding(.vertical, 10)
+                        .transition(.opacity)
+                    } else {
+                        VStack {
+                            Spacer()
+                            Text("SWIPE TO SHOW HUD")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(.vulpesAmber.opacity(0.75))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(Color.vulpesHUD)
+                                .clipShape(Capsule())
+                                .rotationEffect(angle)
+                                .padding(.bottom, 16)
+                        }
                     }
+                } else {
+                    VStack(spacing: 10) {
+                        PhotoTopStatusBar(
+                            engine: engine,
+                            rotationAngle: angle,
+                            onOpenMonitoring: { showMonitoringLab = true }
+                        )
+
+                        statusAndErrorBanners
+
+                        Spacer()
+
+                        if engine.astro.isBlackoutEnabled {
+                            AstroControlBar(engine: engine, rotationAngle: angle)
+                        }
+
+                        PhotoControlDeck(engine: engine, rotationAngle: angle, onOpenPhotos: openPhotoGallery)
+                    }
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
                 }
-            } else {
-                VStack(spacing: 10) {
-                    PhotoTopStatusBar(
-                        engine: engine,
-                        rotationAngle: angle,
-                        onOpenMonitoring: { showMonitoringLab = true }
-                    )
+            }
+            .colorMultiply(engine.astro.isBlackoutEnabled ? .vulpesAstroRed : .white)
 
-                    statusAndErrorBanners
-
-                    Spacer()
-
-                    PhotoControlDeck(engine: engine, rotationAngle: angle, onOpenPhotos: openPhotoGallery)
-                }
-                .padding(.top, 6)
-                .padding(.bottom, 10)
+            // True Blackout Ultra-Low Brightness Dimming Veil (preserves touch interaction)
+            if engine.astro.isBlackoutEnabled && engine.astro.extraDimmingOpacity > 0 {
+                Color.black
+                    .opacity(engine.astro.extraDimmingOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
 
             // Transient vertical-swipe EV/Shutter HUD badge

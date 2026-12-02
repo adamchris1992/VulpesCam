@@ -89,7 +89,7 @@ public enum AnamorphicDesqueeze: String, CaseIterable, Identifiable, Sendable, C
 }
 
 /// Unified Stage 3 GPU monitoring, color science, and accessory profile state.
-public struct MonitoringSettings: Equatable, Sendable {
+public struct MonitoringSettings: Equatable, Sendable, Codable {
     // GPU Assist Overlays
     public var focusPeakingEnabled: Bool = false
     public var focusPeakingColor: FocusPeakingColor = .red

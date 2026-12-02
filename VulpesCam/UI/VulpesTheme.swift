@@ -5,6 +5,8 @@ extension Color {
     static let vulpesBlack = Color(red: 0.0, green: 0.0, blue: 0.0)
     /// Signature amber/gold accent (#FFB800) reserved for active selections and key states.
     static let vulpesAmber = Color(red: 1.0, green: 0.7216, blue: 0.0)
+    /// Deep red-light monochrome accent (#FF2A2A) for True Blackout / Astrophotography mode.
+    static let vulpesAstroRed = Color(red: 1.0, green: 42.0 / 255.0, blue: 42.0 / 255.0)
     /// Translucent dark charcoal pill surface: rgba(20, 20, 22, 0.72).
     static let vulpesHUD = Color(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 22.0 / 255.0).opacity(0.72)
     /// Crisp subtle border: rgba(255, 255, 255, 0.14).

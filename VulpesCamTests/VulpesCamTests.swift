@@ -206,4 +206,58 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(AnamorphicDesqueeze.x155.factor, 1.55, accuracy: 0.001)
         XCTAssertEqual(AspectRatioMatte.scope239.ratio ?? 0, 2.39, accuracy: 0.001)
     }
+
+    func testStage4PresetBankDefaults() {
+        let c1 = ShootingPreset.factoryDefault(for: .c1)
+        XCTAssertEqual(c1.captureMode, .photo)
+        XCTAssertEqual(c1.photoFormatKind, .p0RAW)
+        XCTAssertEqual(c1.isoCeiling, 1600)
+        XCTAssertEqual(c1.exposure.shutterSpeed, .seconds(1.0 / 500.0))
+        XCTAssertTrue(c1.exposure.isManualFocus)
+
+        let c2 = ShootingPreset.factoryDefault(for: .c2)
+        XCTAssertEqual(c2.photoFormatKind, .proRAW)
+        XCTAssertEqual(c2.photoResolution, .mp48)
+        XCTAssertTrue(c2.antiShakeShutter)
+        XCTAssertEqual(c2.shutterFloorSeconds ?? 0, 1.0 / 15.0, accuracy: 0.0001)
+
+        let c3 = ShootingPreset.factoryDefault(for: .c3)
+        XCTAssertEqual(c3.captureMode, .video)
+        XCTAssertEqual(c3.videoFrameRate, .fps24)
+        XCTAssertTrue(c3.exposure.isShutterAngleLocked)
+        XCTAssertEqual(c3.exposure.shutterAngleDegrees, 180.0, accuracy: 0.001)
+        XCTAssertEqual(c3.monitoring.colorProfile, .appleLog)
+        XCTAssertEqual(c3.monitoring.activeLUTName, "Vulpes Film 709")
+        XCTAssertEqual(c3.monitoring.lutApplicationMode, .monitorOnly)
+    }
+
+    func testSessionPersistenceAndInactivityReset() {
+        let suiteName = "com.vulpescam.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let persistence = SessionPersistence(defaults: defaults)
+        var prefs = RetainedCameraPreferences()
+        prefs.photoFormatKind = .proRAW
+        prefs.photoResolution = .mp48
+        prefs.monitoring.activeLUTName = "Portra Cream 400"
+        persistence.saveRetainedPreferences(prefs)
+
+        let loaded = persistence.loadRetainedPreferences()
+        XCTAssertEqual(loaded.photoFormatKind, .proRAW)
+        XCTAssertEqual(loaded.photoResolution, .mp48)
+        XCTAssertEqual(loaded.monitoring.activeLUTName, "Portra Cream 400")
+
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        persistence.recordBackgroundTimestamp(t0)
+        XCTAssertFalse(persistence.shouldResetEphemeralState(now: t0.addingTimeInterval(60), threshold: 300))
+        XCTAssertTrue(persistence.shouldResetEphemeralState(now: t0.addingTimeInterval(301), threshold: 300))
+    }
+
+    func testAstroSettingsDefaults() {
+        let astro = AstroSettings()
+        XCTAssertFalse(astro.isBlackoutEnabled)
+        XCTAssertEqual(astro.intervalSeconds, 5.0, accuracy: 0.001)
+        XCTAssertEqual(astro.totalShots, 20)
+    }
 }

@@ -267,6 +267,8 @@ struct VideoCinemaHUD: View {
     private var topTelemetryStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                PresetBankMenu(engine: engine, rotationAngle: isLandscape ? .zero : rotationAngle)
+
                 // FPS Pill
                 Menu {
                     let allowedFPS: [VideoFrameRate] = engine.isFrontCamera
