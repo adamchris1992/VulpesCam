@@ -8,6 +8,10 @@ import LockedCameraCapture
 struct VulpesCaptureIntent: CameraCaptureIntent {
     struct CaptureContext: Codable, Sendable {
         var defaultLens: String = "1x"
+
+        nonisolated init(defaultLens: String = "1x") {
+            self.defaultLens = defaultLens
+        }
     }
 
     typealias AppContext = CaptureContext

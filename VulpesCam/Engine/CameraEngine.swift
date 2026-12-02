@@ -99,7 +99,17 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published private(set) var intervalometerShotCount: Int = 0
     @Published private(set) var intervalometerCountdownSeconds: Double = 0
 
-    @Published var statusMessage: String?
+    @Published var statusMessage: String? {
+        didSet {
+            statusClearTask?.cancel()
+            guard statusMessage != nil, !isBulbCapturing else { return }
+            statusClearTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.statusMessage = nil
+            }
+        }
+    }
     @Published var errorMessage: String?
 
     // MARK: - Subservices
@@ -120,6 +130,7 @@ final class CameraEngine: NSObject, ObservableObject {
     private let photoLibraryService = PhotoLibraryService()
     private var bulbTimer: Timer?
     private var bulbStartTimestamp: CFAbsoluteTime = 0
+    private var statusClearTask: Task<Void, Never>?
     private var intervalometerTimer: Timer?
     private var nextIntervalShotTimestamp: CFAbsoluteTime = 0
     private var savedScreenBrightness: CGFloat?

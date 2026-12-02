@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import LockedCameraCapture
 import Photos
 import SwiftUI
@@ -14,8 +15,10 @@ struct LockedCameraView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            LockedPreviewLayerView(captureSession: controller.captureSession)
-                .ignoresSafeArea()
+            LockedPreviewLayerView(captureSession: controller.captureSession) {
+                controller.capturePhoto()
+            }
+            .ignoresSafeArea()
 
             // Required by iOS LockedCameraCapture to handle hardware shutter / Camera Control
             HardwareShutterView {
@@ -339,11 +342,22 @@ private final class LockedPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
 
 private struct LockedPreviewLayerView: UIViewRepresentable {
     let captureSession: AVCaptureSession
+    let onHardwareShutter: () -> Void
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()
         view.previewLayer.session = captureSession
         view.previewLayer.videoGravity = .resizeAspectFill
+        if #available(iOS 17.2, *) {
+            let interaction = AVCaptureEventInteraction { event in
+                if event.phase == .began {
+                    Task { @MainActor in
+                        onHardwareShutter()
+                    }
+                }
+            }
+            view.addInteraction(interaction)
+        }
         return view
     }
 
