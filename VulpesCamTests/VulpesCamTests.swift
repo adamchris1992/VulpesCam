@@ -192,7 +192,11 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(builtIn.data.count, 16 * 16 * 16 * 4 * MemoryLayout<Float>.size)
 
         let bundled = CubeLUTParser.loadBundledLUTs()
-        XCTAssertGreaterThanOrEqual(bundled.count, 5)
+        XCTAssertEqual(bundled.count, 4)
+        let names = Set(bundled.map(\.name))
+        XCTAssertTrue(names.contains("Kodak Portra 400"))
+        XCTAssertTrue(names.contains("Kodak Ektar 100"))
+        XCTAssertTrue(names.contains("Ilford HP5 Plus 400"))
     }
 
     func testMonitoringSettingsAndAccessoryProfiles() {
@@ -240,13 +244,13 @@ final class VulpesCamTests: XCTestCase {
         var prefs = RetainedCameraPreferences()
         prefs.photoFormatKind = .proRAW
         prefs.photoResolution = .mp48
-        prefs.monitoring.activeLUTName = "Portra Cream 400"
+        prefs.monitoring.activeLUTName = "Kodak Portra 400"
         persistence.saveRetainedPreferences(prefs)
 
         let loaded = persistence.loadRetainedPreferences()
         XCTAssertEqual(loaded.photoFormatKind, .proRAW)
         XCTAssertEqual(loaded.photoResolution, .mp48)
-        XCTAssertEqual(loaded.monitoring.activeLUTName, "Portra Cream 400")
+        XCTAssertEqual(loaded.monitoring.activeLUTName, "Kodak Portra 400")
 
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         persistence.recordBackgroundTimestamp(t0)
