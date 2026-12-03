@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Visual timing and border styling constants for the zero-latency mechanical leaf-shutter blink.
+/// Visual timing constants for the zero-latency mechanical leaf-shutter blink.
 enum LeafShutterSpec {
     static let fadeInDuration: TimeInterval = 0.025
     static let holdDuration: TimeInterval = 0.035
@@ -14,29 +14,19 @@ enum LeafShutterSpec {
         NSNumber(value: (fadeInDuration + holdDuration) / totalDuration),
         1.0
     ]
-
-    static func borderWidth(isAstroMode: Bool) -> CGFloat {
-        isAstroMode ? 1.0 : 2.0
-    }
-
-    static func maxBorderOpacity(isAstroMode: Bool) -> Float {
-        isAstroMode ? 0.45 : 0.9
-    }
 }
 
 /// Non-blocking viewfinder curtain blink overlay clipped to the active viewfinder aspect ratio.
-/// Renders a 100ms OLED-black (#000000) shutter blink with a 2pt #FFB800 inner border pulse
-/// (or a dim 1pt #FF2A2A pulse at max opacity 0.45 in True Blackout / Astro Mode).
+/// Renders a 100ms OLED-black (#000000) shutter blink (25ms close, 35ms hold, 40ms ease-out open).
 struct ShutterCurtainOverlayView: View {
     let trigger: UInt64
-    let isAstroMode: Bool
     let aspectMatte: AspectRatioMatte
     let isLandscape: Bool
 
     var body: some View {
         GeometryReader { geo in
             let rect = activeViewfinderRect(in: geo.size)
-            LeafShutterLayerView(trigger: trigger, isAstroMode: isAstroMode)
+            LeafShutterLayerView(trigger: trigger)
                 .frame(width: rect.width, height: rect.height)
                 .clipped()
                 .position(x: rect.midX, y: rect.midY)
@@ -72,7 +62,6 @@ struct ShutterCurtainOverlayView: View {
 
 private struct LeafShutterLayerView: UIViewRepresentable {
     let trigger: UInt64
-    let isAstroMode: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(lastTrigger: trigger)
@@ -85,7 +74,7 @@ private struct LeafShutterLayerView: UIViewRepresentable {
     func updateUIView(_ uiView: LeafShutterContainerView, context: Context) {
         guard trigger != context.coordinator.lastTrigger else { return }
         context.coordinator.lastTrigger = trigger
-        uiView.triggerBlink(isAstroMode: isAstroMode)
+        uiView.triggerBlink()
     }
 
     final class Coordinator {
@@ -99,7 +88,6 @@ private struct LeafShutterLayerView: UIViewRepresentable {
 
 private final class LeafShutterContainerView: UIView {
     private let curtainLayer = CALayer()
-    private let borderLayer = CALayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -110,10 +98,6 @@ private final class LeafShutterContainerView: UIView {
         curtainLayer.backgroundColor = UIColor.black.cgColor
         curtainLayer.opacity = 0
         layer.addSublayer(curtainLayer)
-
-        borderLayer.backgroundColor = UIColor.clear.cgColor
-        borderLayer.opacity = 0
-        layer.addSublayer(borderLayer)
     }
 
     required init?(coder: NSCoder) {
@@ -125,49 +109,28 @@ private final class LeafShutterContainerView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         curtainLayer.frame = bounds
-        borderLayer.frame = bounds
         CATransaction.commit()
     }
 
-    func triggerBlink(isAstroMode: Bool) {
+    func triggerBlink() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         curtainLayer.removeAllAnimations()
-        borderLayer.removeAllAnimations()
         curtainLayer.opacity = 0
-        borderLayer.opacity = 0
-        borderLayer.borderWidth = LeafShutterSpec.borderWidth(isAstroMode: isAstroMode)
-        borderLayer.borderColor = (
-            isAstroMode
-                ? UIColor(red: 1.0, green: 42.0 / 255.0, blue: 42.0 / 255.0, alpha: 1.0)
-                : UIColor(red: 1.0, green: 0.7216, blue: 0.0, alpha: 1.0)
-        ).cgColor
         CATransaction.commit()
-
-        let timings = [
-            CAMediaTimingFunction(name: .linear),
-            CAMediaTimingFunction(name: .linear),
-            CAMediaTimingFunction(name: .easeOut)
-        ]
 
         let curtainAnim = CAKeyframeAnimation(keyPath: "opacity")
         curtainAnim.duration = LeafShutterSpec.totalDuration
         curtainAnim.values = [0.0, 1.0, 1.0, 0.0]
         curtainAnim.keyTimes = LeafShutterSpec.keyTimes
-        curtainAnim.timingFunctions = timings
+        curtainAnim.timingFunctions = [
+            CAMediaTimingFunction(name: .linear),
+            CAMediaTimingFunction(name: .linear),
+            CAMediaTimingFunction(name: .easeOut)
+        ]
         curtainAnim.isRemovedOnCompletion = true
         curtainAnim.fillMode = .removed
 
-        let maxBorder = LeafShutterSpec.maxBorderOpacity(isAstroMode: isAstroMode)
-        let borderAnim = CAKeyframeAnimation(keyPath: "opacity")
-        borderAnim.duration = LeafShutterSpec.totalDuration
-        borderAnim.values = [0.0, maxBorder, maxBorder, 0.0]
-        borderAnim.keyTimes = LeafShutterSpec.keyTimes
-        borderAnim.timingFunctions = timings
-        borderAnim.isRemovedOnCompletion = true
-        borderAnim.fillMode = .removed
-
         curtainLayer.add(curtainAnim, forKey: "leafShutterCurtain")
-        borderLayer.add(borderAnim, forKey: "leafShutterBorder")
     }
 }

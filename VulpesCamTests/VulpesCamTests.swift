@@ -286,9 +286,5 @@ final class VulpesCamTests: XCTestCase {
     func testLeafShutterSpec() {
         XCTAssertEqual(LeafShutterSpec.totalDuration, 0.100, accuracy: 0.0001)
         XCTAssertEqual(LeafShutterSpec.keyTimes.map(\.doubleValue), [0.0, 0.25, 0.60, 1.0])
-        XCTAssertEqual(LeafShutterSpec.borderWidth(isAstroMode: false), 2.0)
-        XCTAssertEqual(LeafShutterSpec.borderWidth(isAstroMode: true), 1.0)
-        XCTAssertEqual(LeafShutterSpec.maxBorderOpacity(isAstroMode: false), 0.9, accuracy: 0.001)
-        XCTAssertEqual(LeafShutterSpec.maxBorderOpacity(isAstroMode: true), 0.45, accuracy: 0.001)
     }
 }

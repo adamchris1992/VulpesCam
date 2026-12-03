@@ -34,7 +34,6 @@ struct ContentView: View {
             // Zero-latency Mechanical Leaf-Shutter Curtain Blink
             ShutterCurtainOverlayView(
                 trigger: engine.shutterBlinkTrigger,
-                isAstroMode: engine.astro.isBlackoutEnabled,
                 aspectMatte: engine.monitoring.aspectMatte,
                 isLandscape: orientationObserver.isLandscape
             )
