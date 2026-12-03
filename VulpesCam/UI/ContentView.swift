@@ -3,7 +3,12 @@ import UIKit
 
 struct ContentView: View {
     @ObservedObject var engine: CameraEngine
-    @StateObject private var orientationObserver = DeviceOrientationObserver()
+    @ObservedObject private var orientationObserver: DeviceOrientationObserver
+
+    init(engine: CameraEngine) {
+        self.engine = engine
+        self._orientationObserver = ObservedObject(wrappedValue: engine.orientationObserver)
+    }
     @State private var isPinching = false
     @State private var isVideoHUDHidden = false
     @State private var showMonitoringLab = false

@@ -118,6 +118,7 @@ final class CameraEngine: NSObject, ObservableObject {
     let tentacleSync = TentacleSyncService()
     let motionLevel = MotionLevelService()
     let externalStorage = ExternalStorageService()
+    let orientationObserver = DeviceOrientationObserver()
     private let persistence = SessionPersistence()
 
     var viewfinderRenderer: MetalViewfinderRenderer? {
@@ -1032,7 +1033,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let resolution = photoResolution
         let currentFlash = flashMode
         let hw = hardware
-        let captureAngle = DeviceOrientationObserver.videoRotationAngle(for: UIDevice.current.orientation)
+        let captureAngle = orientationObserver.captureVideoRotationAngle
 
         hw.sessionQueue.async { [weak self] in
             if let photoConnection = hw.photoOutput.connection(with: .video),
@@ -1643,7 +1644,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
         let preset = videoCodecPreset
         let stealth = stealthOrientationLock
-        let captureAngle = DeviceOrientationObserver.videoRotationAngle(for: UIDevice.current.orientation)
+        let captureAngle = orientationObserver.captureVideoRotationAngle
         let externalFolder = externalStorage.isReadyForExternalWrite ? externalStorage.externalFolderURL : nil
         let lensMetaLabel = monitoring.customLensLabel.isEmpty
             ? (monitoring.anamorphicDesqueeze == .none ? nil : "Anamorphic \(monitoring.anamorphicDesqueeze.rawValue)")

@@ -260,4 +260,26 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(astro.intervalSeconds, 5.0, accuracy: 0.001)
         XCTAssertEqual(astro.totalShots, 20)
     }
+
+    func testGravityOrientationMapping() {
+        XCTAssertEqual(
+            DeviceOrientationObserver.orientation(fromGravityX: 0.0, y: -1.0, z: 0.0),
+            .portrait
+        )
+        XCTAssertEqual(
+            DeviceOrientationObserver.orientation(fromGravityX: 0.0, y: 1.0, z: 0.0),
+            .portraitUpsideDown
+        )
+        XCTAssertEqual(
+            DeviceOrientationObserver.orientation(fromGravityX: -1.0, y: 0.0, z: 0.0),
+            .landscapeLeft
+        )
+        XCTAssertEqual(
+            DeviceOrientationObserver.orientation(fromGravityX: 1.0, y: 0.0, z: 0.0),
+            .landscapeRight
+        )
+        // Flat face-up or inside hysteresis deadband preserves previous orientation (returns nil)
+        XCTAssertNil(DeviceOrientationObserver.orientation(fromGravityX: 0.0, y: 0.0, z: -1.0))
+        XCTAssertNil(DeviceOrientationObserver.orientation(fromGravityX: 0.3, y: -0.3, z: 0.0))
+    }
 }
