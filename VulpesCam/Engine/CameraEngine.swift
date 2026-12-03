@@ -50,6 +50,7 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published private(set) var isBulbCapturing: Bool = false
     @Published private(set) var bulbElapsedSeconds: Double = 0.0
     @Published private(set) var isHalfPressLocked: Bool = false
+    @Published private(set) var shutterBlinkTrigger: UInt64 = 0
 
     // Live Sensor & Viewfinder Telemetry
     @Published private(set) var meteredExposureOffset: Float = 0.0
@@ -817,7 +818,6 @@ final class CameraEngine: NSObject, ObservableObject {
     func beginShutterHalfPress() {
         guard !captureFormat.isVideo, !isHalfPressLocked else { return }
         isHalfPressLocked = true
-        HapticsManager.shared.shutterHalfPress()
 
         let hw = hardware
         hw.sessionQueue.async {
@@ -838,7 +838,6 @@ final class CameraEngine: NSObject, ObservableObject {
     func completeShutterPress() {
         let wasLocked = isHalfPressLocked
         isHalfPressLocked = false
-        HapticsManager.shared.shutterRelease()
         handleShutterTap()
 
         if wasLocked {
@@ -1050,6 +1049,11 @@ final class CameraEngine: NSObject, ObservableObject {
             let isRAW = formatKind.includesRAW
             let coordinator = PhotoCaptureCoordinator(
                 isRAW: isRAW,
+                onWillCapture: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.triggerLeafShutterBlink()
+                    }
+                },
                 onComplete: { [weak self] result in
                     await self?.handlePhotoCaptureResult(
                         result,
@@ -1065,6 +1069,10 @@ final class CameraEngine: NSObject, ObservableObject {
             }
             hw.photoOutput.capturePhoto(with: settings, delegate: coordinator)
         }
+    }
+
+    func triggerLeafShutterBlink() {
+        shutterBlinkTrigger &+= 1
     }
 
     private func handlePhotoCaptureResult(
@@ -1787,14 +1795,27 @@ private final class PhotoCaptureCoordinator: NSObject, AVCapturePhotoCaptureDele
     }
 
     private let isRAW: Bool
+    private let onWillCapture: @Sendable () -> Void
     private let onComplete: @Sendable (Result<Payload, Error>) async -> Void
 
     private var rawData: Data?
     private var processedData: Data?
 
-    init(isRAW: Bool, onComplete: @escaping @Sendable (Result<Payload, Error>) async -> Void) {
+    init(
+        isRAW: Bool,
+        onWillCapture: @escaping @Sendable () -> Void,
+        onComplete: @escaping @Sendable (Result<Payload, Error>) async -> Void
+    ) {
         self.isRAW = isRAW
+        self.onWillCapture = onWillCapture
         self.onComplete = onComplete
+    }
+
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings
+    ) {
+        onWillCapture()
     }
 
     func photoOutput(

@@ -12,6 +12,9 @@ struct PhotoControlDeck: View {
     @State private var activeParameter: ManualParameter?
     @State private var lastFocusTickStep: Int = 0
     @State private var isPressingShutter = false
+    @State private var isShutterRingFlashing = false
+    @State private var shutterRingScale: CGFloat = 1.0
+    @State private var shutterFlashTask: Task<Void, Never>?
 
     let onOpenPhotos: () -> Void
 
@@ -287,24 +290,28 @@ struct PhotoControlDeck: View {
     }
 
     private var twoStageShutterButton: some View {
-        ZStack {
+        let accentColor: Color = engine.astro.isBlackoutEnabled ? .vulpesAstroRed : .vulpesAmber
+        let ringActive = engine.isHalfPressLocked || isShutterRingFlashing
+
+        return ZStack {
             Circle()
-                .strokeBorder(engine.isHalfPressLocked ? Color.vulpesAmber : Color.white, lineWidth: 3)
+                .strokeBorder(ringActive ? accentColor : Color.white, lineWidth: 3)
                 .frame(width: 72, height: 72)
+                .scaleEffect(shutterRingScale)
 
             if engine.isBulbCapturing {
                 VStack(spacing: 2) {
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(Color.vulpesAmber)
+                        .fill(accentColor)
                         .frame(width: 24, height: 24)
                     Text(String(format: "%.1fs", engine.bulbElapsedSeconds))
                         .font(.system(size: 10, weight: .bold))
                         .monospacedDigit()
-                        .foregroundColor(.vulpesAmber)
+                        .foregroundColor(accentColor)
                 }
             } else {
                 Circle()
-                    .fill(isPressingShutter ? Color.vulpesAmber : Color.white)
+                    .fill(isPressingShutter ? accentColor : Color.white)
                     .frame(width: isPressingShutter ? 54 : 58, height: isPressingShutter ? 54 : 58)
             }
         }
@@ -322,6 +329,25 @@ struct PhotoControlDeck: View {
                     engine.completeShutterPress()
                 }
         )
+        .onChange(of: engine.shutterBlinkTrigger) { _, _ in
+            shutterFlashTask?.cancel()
+            var resetTx = Transaction()
+            resetTx.disablesAnimations = true
+            withTransaction(resetTx) {
+                shutterRingScale = 0.92
+                isShutterRingFlashing = true
+            }
+            withAnimation(.spring(response: 0.18, dampingFraction: 0.75)) {
+                shutterRingScale = 1.0
+            }
+            shutterFlashTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.18, dampingFraction: 0.75)) {
+                    isShutterRingFlashing = false
+                }
+            }
+        }
         .accessibilityLabel("Shutter")
     }
 

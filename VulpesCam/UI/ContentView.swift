@@ -31,6 +31,16 @@ struct ContentView: View {
             MetalViewfinderView(renderer: engine.viewfinderRenderer)
                 .ignoresSafeArea()
 
+            // Zero-latency Mechanical Leaf-Shutter Curtain Blink
+            ShutterCurtainOverlayView(
+                trigger: engine.shutterBlinkTrigger,
+                isAstroMode: engine.astro.isBlackoutEnabled,
+                aspectMatte: engine.monitoring.aspectMatte,
+                isLandscape: orientationObserver.isLandscape
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
             // Stage 3 Composition Guides, Aspect Mattes & Dual-Axis Horizon Level
             CompositionGuidesView(
                 guide: engine.monitoring.compositionGuide,
