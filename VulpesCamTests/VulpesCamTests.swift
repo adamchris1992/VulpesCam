@@ -296,7 +296,7 @@ final class VulpesCamTests: XCTestCase {
         let web = QRCodePayload(rawString: "https://example.com/menu?table=4")
         XCTAssertEqual(web.actionURL?.absoluteString, "https://example.com/menu?table=4")
         XCTAssertEqual(web.displayTitle, "example.com/menu")
-        XCTAssertEqual(web.subtitle, "Open in Safari")
+        XCTAssertEqual(web.subtitle, "Open in Browser")
 
         let tel = QRCodePayload(rawString: "tel:+15551234567")
         XCTAssertEqual(tel.actionURL?.scheme, "tel")

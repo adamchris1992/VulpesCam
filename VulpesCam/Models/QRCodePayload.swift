@@ -45,7 +45,7 @@ public struct QRCodePayload: Equatable, Sendable, Identifiable {
         case .url(let url):
             let scheme = url.scheme?.lowercased() ?? ""
             if scheme == "http" || scheme == "https" {
-                return "Open in Safari"
+                return "Open in Browser"
             }
             return "Open Link"
         case .wifi(_, let security, let password, _):
@@ -63,7 +63,7 @@ public struct QRCodePayload: Equatable, Sendable, Identifiable {
         switch kind {
         case .url(let url):
             let scheme = url.scheme?.lowercased() ?? ""
-            return (scheme == "http" || scheme == "https") ? "safari" : "link"
+            return (scheme == "http" || scheme == "https") ? "globe" : "link"
         case .wifi:
             return "wifi"
         case .text:
