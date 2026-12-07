@@ -108,6 +108,20 @@ struct ContentView: View {
 
                         Spacer()
 
+                        if let qrPayload = engine.detectedQRCode, !engine.astro.isBlackoutEnabled {
+                            QRCodeBannerView(
+                                payload: qrPayload,
+                                rotationAngle: angle,
+                                onCopyFeedback: { message in
+                                    engine.statusMessage = message
+                                },
+                                onDismiss: {
+                                    engine.dismissDetectedQRCode()
+                                }
+                            )
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        }
+
                         if engine.astro.isBlackoutEnabled {
                             AstroControlBar(engine: engine, rotationAngle: angle)
                         }

@@ -10,11 +10,13 @@ private final class CaptureSessionHolder: @unchecked Sendable {
     let sessionQueue = DispatchQueue(label: "com.vulpescam.session", qos: .userInitiated)
     let videoOutputQueue = DispatchQueue(label: "com.vulpescam.videoOutput", qos: .userInteractive)
     let audioOutputQueue = DispatchQueue(label: "com.vulpescam.audioOutput", qos: .userInteractive)
+    let metadataOutputQueue = DispatchQueue(label: "com.vulpescam.metadataOutput", qos: .utility)
 
     var videoInput: AVCaptureDeviceInput?
     var audioInput: AVCaptureDeviceInput?
     let videoDataOutput = AVCaptureVideoDataOutput()
     let audioDataOutput = AVCaptureAudioDataOutput()
+    let metadataOutput = AVCaptureMetadataOutput()
     let photoOutput = AVCapturePhotoOutput()
     let movieOutput = AVCaptureMovieFileOutput()
     var viewfinderRenderer: MetalViewfinderRenderer?
@@ -112,6 +114,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
     @Published var errorMessage: String?
+    @Published private(set) var detectedQRCode: QRCodePayload?
 
     // MARK: - Subservices
 
@@ -133,6 +136,7 @@ final class CameraEngine: NSObject, ObservableObject {
     private var bulbTimer: Timer?
     private var bulbStartTimestamp: CFAbsoluteTime = 0
     private var statusClearTask: Task<Void, Never>?
+    private var qrExpirationTask: Task<Void, Never>?
     private var intervalometerTimer: Timer?
     private var nextIntervalShotTimestamp: CFAbsoluteTime = 0
     private var savedScreenBrightness: CGFloat?
@@ -310,6 +314,13 @@ final class CameraEngine: NSObject, ObservableObject {
                     DeferredStartHelper.configureDeferredStart(on: hw.movieOutput, enabled: true)
                 }
 
+                if hw.session.canAddOutput(hw.metadataOutput) {
+                    hw.session.addOutput(hw.metadataOutput)
+                    DeferredStartHelper.configureDeferredStart(on: hw.metadataOutput, enabled: true)
+                    hw.metadataOutput.setMetadataObjectsDelegate(self, queue: hw.metadataOutputQueue)
+                    Self.configureMetadataObjectTypes(on: hw.metadataOutput, enabled: !initialFormat.isVideo)
+                }
+
                 Self.attachAudioInputAndMeterOutput(to: hw, delegate: self)
 
                 hw.session.commitConfiguration()
@@ -345,6 +356,17 @@ final class CameraEngine: NSObject, ObservableObject {
         if hw.session.canAddOutput(hw.audioDataOutput) {
             hw.session.addOutput(hw.audioDataOutput)
             DeferredStartHelper.configureDeferredStart(on: hw.audioDataOutput, enabled: true)
+        }
+    }
+
+    private nonisolated static func configureMetadataObjectTypes(
+        on metadataOutput: AVCaptureMetadataOutput,
+        enabled: Bool
+    ) {
+        if enabled && metadataOutput.availableMetadataObjectTypes.contains(.qr) {
+            metadataOutput.metadataObjectTypes = [.qr]
+        } else {
+            metadataOutput.metadataObjectTypes = []
         }
     }
 
@@ -500,6 +522,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let position = cameraPosition
         let currentMacro = macroMode
         let currentExposure = exposure
+        let shouldScanQR = !captureFormat.isVideo
         let hw = hardware
 
         hw.sessionQueue.async { [weak self] in
@@ -530,6 +553,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 }
                 Self.configurePreviewConnection(on: hw.videoDataOutput, mirrored: position == .front)
                 hw.session.commitConfiguration()
+                Self.configureMetadataObjectTypes(on: hw.metadataOutput, enabled: shouldScanQR)
             }
 
             Self.applyZoom(zoomFactor, to: targetDevice)
@@ -897,6 +921,13 @@ final class CameraEngine: NSObject, ObservableObject {
                 hw.session.sessionPreset = .photo
             }
             hw.session.commitConfiguration()
+            Self.configureMetadataObjectTypes(on: hw.metadataOutput, enabled: !format.isVideo)
+
+            if format.isVideo {
+                Task { @MainActor [weak self] in
+                    self?.dismissDetectedQRCode()
+                }
+            }
 
             // Changing sessionPreset resets device.videoZoomFactor to 1.0 (0.5x on triple camera);
             // immediately restore the selected lens zoom factor and exposure settings.
@@ -1783,6 +1814,53 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
         generator.maximumSize = CGSize(width: 160, height: 160)
         guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else { return nil }
         return UIImage(cgImage: cgImage)
+    }
+    // MARK: - QR Code Scanning
+
+    func dismissDetectedQRCode() {
+        qrExpirationTask?.cancel()
+        qrExpirationTask = nil
+        detectedQRCode = nil
+    }
+
+    private func handleDetectedQRString(_ raw: String) {
+        guard !captureFormat.isVideo, !astro.isBlackoutEnabled else {
+            if detectedQRCode != nil {
+                dismissDetectedQRCode()
+            }
+            return
+        }
+
+        let payload = QRCodePayload(rawString: raw)
+        if detectedQRCode != payload {
+            detectedQRCode = payload
+        }
+
+        qrExpirationTask?.cancel()
+        qrExpirationTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            self?.detectedQRCode = nil
+        }
+    }
+}
+
+// MARK: - AVCaptureMetadataOutputObjectsDelegate
+
+extension CameraEngine: AVCaptureMetadataOutputObjectsDelegate {
+    nonisolated func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        guard let qrObject = metadataObjects.first(where: { $0.type == .qr }) as? AVMetadataMachineReadableCodeObject,
+              let raw = qrObject.stringValue,
+              !raw.isEmpty else {
+            return
+        }
+        Task { @MainActor [weak self] in
+            self?.handleDetectedQRString(raw)
+        }
     }
 }
 

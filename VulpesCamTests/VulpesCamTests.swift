@@ -291,4 +291,31 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertEqual(LeafShutterSpec.totalDuration, 0.100, accuracy: 0.0001)
         XCTAssertEqual(LeafShutterSpec.keyTimes.map(\.doubleValue), [0.0, 0.25, 0.60, 1.0])
     }
+
+    func testQRCodePayloadParsing() {
+        let web = QRCodePayload(rawString: "https://example.com/menu?table=4")
+        XCTAssertEqual(web.actionURL?.absoluteString, "https://example.com/menu?table=4")
+        XCTAssertEqual(web.displayTitle, "example.com/menu")
+        XCTAssertEqual(web.subtitle, "Open in Safari")
+
+        let tel = QRCodePayload(rawString: "tel:+15551234567")
+        XCTAssertEqual(tel.actionURL?.scheme, "tel")
+        XCTAssertEqual(tel.subtitle, "Open Link")
+
+        let wifi = QRCodePayload(rawString: #"WIFI:T:WPA;S:Studio\;Guest;P:pass\:word;H:true;;"#)
+        if case .wifi(let ssid, let security, let password, let isHidden) = wifi.kind {
+            XCTAssertEqual(ssid, "Studio;Guest")
+            XCTAssertEqual(security, "WPA")
+            XCTAssertEqual(password, "pass:word")
+            XCTAssertTrue(isHidden)
+        } else {
+            XCTFail("Expected Wi-Fi payload")
+        }
+        XCTAssertEqual(wifi.copyableText, "pass:word")
+
+        let text = QRCodePayload(rawString: "Serial: VC-2026-0042")
+        XCTAssertNil(text.actionURL)
+        XCTAssertEqual(text.kind, .text("Serial: VC-2026-0042"))
+        XCTAssertEqual(text.copyableText, "Serial: VC-2026-0042")
+    }
 }
