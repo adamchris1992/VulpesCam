@@ -115,7 +115,7 @@ final class DeviceOrientationObserver: ObservableObject {
         }
     }
 
-    static func videoRotationAngle(for orientation: UIDeviceOrientation, isFrontCamera: Bool = false) -> CGFloat {
+    nonisolated static func videoRotationAngle(for orientation: UIDeviceOrientation, isFrontCamera: Bool = false) -> CGFloat {
         switch orientation {
         case .landscapeLeft:
             return isFrontCamera ? 180 : 0
