@@ -66,10 +66,8 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var exposurePoint: CGPoint?
     @Published var isSplitReticle: Bool = false
 
-    // Thumbnail Well & Latest Capture Review
+    // Thumbnail Well
     @Published private(set) var lastCapturedThumbnail: UIImage?
-    @Published private(set) var lastCapturedImage: UIImage?
-    @Published private(set) var lastCapturedSummary: String?
 
     // Hardware Capabilities
     @Published private(set) var availableLenses: [LensOption] = LensOption.allCases
@@ -389,7 +387,10 @@ final class CameraEngine: NSObject, ObservableObject {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = mirrored
         }
-        applyVideoStabilization(to: connection, device: device, isPreview: true)
+        // Keep preview unstabilized so Photo Mode viewfinder FOV matches captured photos 1:1.
+        if connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .off
+        }
     }
 
     private nonisolated static func applyVideoStabilization(
@@ -1178,8 +1179,6 @@ final class CameraEngine: NSObject, ObservableObject {
             if let thumbSource = alternateToSave ?? Optional(primaryToSave),
                let uiImage = UIImage(data: thumbSource) {
                 lastCapturedThumbnail = uiImage
-                lastCapturedImage = uiImage
-                lastCapturedSummary = "\(formatKind.rawValue) • \(resolution.label)"
             }
 
             if externalStorage.isReadyForExternalWrite, let folder = externalStorage.externalFolderURL {
@@ -1815,8 +1814,6 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
             self.recordingStartTimestamp = nil
             if let thumb {
                 self.lastCapturedThumbnail = thumb
-                self.lastCapturedImage = thumb
-                self.lastCapturedSummary = "\(self.videoCodecPreset.shortLabel) • \(self.videoFrameRate.label)fps"
             }
             if let error {
                 self.errorMessage = "Video recording failed: \(error.localizedDescription)"

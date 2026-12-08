@@ -208,12 +208,12 @@ final class MetalViewfinderRenderer: NSObject, MTKViewDelegate, @unchecked Senda
         let imageExtent = image.extent
         guard imageExtent.width > 0, imageExtent.height > 0 else { return }
 
-        // Apply Anamorphic Live Desqueeze + Aspect-Fill Scaling
+        // Apply Anamorphic Live Desqueeze + Aspect-Fit Scaling (WYSIWYG full sensor FOV)
         let desqueeze = currentMonitoring.anamorphicDesqueeze.factor
         let effectiveWidth = imageExtent.width * desqueeze
         let scaleX = drawableSize.width / effectiveWidth
         let scaleY = drawableSize.height / imageExtent.height
-        let scale = max(scaleX, scaleY)
+        let scale = min(scaleX, scaleY)
 
         let totalScaleX = scale * desqueeze
         let totalScaleY = scale

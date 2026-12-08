@@ -12,7 +12,6 @@ struct ContentView: View {
     @State private var isPinching = false
     @State private var isVideoHUDHidden = false
     @State private var showMonitoringLab = false
-    @State private var showLatestCapture = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -154,13 +153,6 @@ struct ContentView: View {
         .sheet(isPresented: $showMonitoringLab) {
             MonitoringLabSheet(engine: engine)
         }
-        .sheet(isPresented: $showLatestCapture) {
-            LatestCaptureSheet(
-                image: engine.lastCapturedImage,
-                summary: engine.lastCapturedSummary,
-                onOpenApplePhotos: openApplePhotosApp
-            )
-        }
     }
 
     @ViewBuilder
@@ -205,10 +197,6 @@ struct ContentView: View {
     }
 
     private func openPhotoGallery() {
-        showLatestCapture = true
-    }
-
-    private func openApplePhotosApp() {
         guard let url = URL(string: "photos-redirect://") else { return }
         UIApplication.shared.open(url)
     }
