@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import UIKit
 
 /// Direct Apple Photos (PhotoKit) persistence layer.
 /// Saves all photos and videos directly to the standard Apple Photo Library.
@@ -25,18 +26,21 @@ final class PhotoLibraryService: Sendable {
     }
 
     /// Saves a captured photo (HEIF, JPEG, or DNG/ProRAW data) directly to Apple Photos.
+    @discardableResult
     func savePhoto(
         primaryData: Data,
         isRAW: Bool,
         alternateProcessedData: Data? = nil
-    ) async throws {
+    ) async throws -> String? {
         let status = await requestAuthorizationIfNeeded()
         guard status == .authorized || status == .limited else {
             throw PhotoLibraryError.authorizationDenied
         }
 
+        var localID: String?
         try await PHPhotoLibrary.shared().performChanges {
             let creationRequest = PHAssetCreationRequest.forAsset()
+            localID = creationRequest.placeholderForCreatedAsset?.localIdentifier
             let primaryOptions = PHAssetResourceCreationOptions()
             if isRAW {
                 primaryOptions.uniformTypeIdentifier = "com.adobe.raw-image"
@@ -49,20 +53,25 @@ final class PhotoLibraryService: Sendable {
                 creationRequest.addResource(with: .photo, data: primaryData, options: primaryOptions)
             }
         }
+        return localID
     }
 
     /// Saves a recorded video file directly to Apple Photos.
-    func saveVideo(at fileURL: URL) async throws {
+    @discardableResult
+    func saveVideo(at fileURL: URL) async throws -> String? {
         let status = await requestAuthorizationIfNeeded()
         guard status == .authorized || status == .limited else {
             throw PhotoLibraryError.authorizationDenied
         }
 
+        var localID: String?
         try await PHPhotoLibrary.shared().performChanges {
             let creationRequest = PHAssetCreationRequest.forAsset()
+            localID = creationRequest.placeholderForCreatedAsset?.localIdentifier
             let options = PHAssetResourceCreationOptions()
             options.shouldMoveFile = true
             creationRequest.addResource(with: .video, fileURL: fileURL, options: options)
         }
+        return localID
     }
 }

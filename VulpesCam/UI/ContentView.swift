@@ -12,6 +12,8 @@ struct ContentView: View {
     @State private var isPinching = false
     @State private var isVideoHUDHidden = false
     @State private var showMonitoringLab = false
+    @State private var showLatestCapture = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -141,10 +143,23 @@ struct ContentView: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
+
+            // Privacy Curtain: hides live viewfinder & last frame in iOS App Switcher / background
+            if scenePhase != .active {
+                Color.vulpesBlack
+                    .ignoresSafeArea()
+            }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMonitoringLab) {
             MonitoringLabSheet(engine: engine)
+        }
+        .sheet(isPresented: $showLatestCapture) {
+            LatestCaptureSheet(
+                image: engine.lastCapturedImage,
+                summary: engine.lastCapturedSummary,
+                onOpenApplePhotos: openApplePhotosApp
+            )
         }
     }
 
@@ -190,6 +205,10 @@ struct ContentView: View {
     }
 
     private func openPhotoGallery() {
+        showLatestCapture = true
+    }
+
+    private func openApplePhotosApp() {
         guard let url = URL(string: "photos-redirect://") else { return }
         UIApplication.shared.open(url)
     }

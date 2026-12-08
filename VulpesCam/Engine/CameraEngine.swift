@@ -66,8 +66,10 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var exposurePoint: CGPoint?
     @Published var isSplitReticle: Bool = false
 
-    // Thumbnail Well
+    // Thumbnail Well & Latest Capture Review
     @Published private(set) var lastCapturedThumbnail: UIImage?
+    @Published private(set) var lastCapturedImage: UIImage?
+    @Published private(set) var lastCapturedSummary: String?
 
     // Hardware Capabilities
     @Published private(set) var availableLenses: [LensOption] = LensOption.allCases
@@ -298,12 +300,16 @@ final class CameraEngine: NSObject, ObservableObject {
                 if hw.session.canAddOutput(hw.videoDataOutput) {
                     hw.session.addOutput(hw.videoDataOutput)
                     DeferredStartHelper.configureDeferredStart(on: hw.videoDataOutput, enabled: false)
-                    Self.configurePreviewConnection(on: hw.videoDataOutput)
+                    Self.configurePreviewConnection(
+                        on: hw.videoDataOutput,
+                        device: hw.videoInput?.device
+                    )
                 }
 
                 if hw.session.canAddOutput(hw.photoOutput) {
                     hw.session.addOutput(hw.photoOutput)
                     DeferredStartHelper.configureDeferredStart(on: hw.photoOutput, enabled: true)
+                    hw.photoOutput.maxPhotoQualityPrioritization = .quality
                     if hw.photoOutput.isAppleProRAWSupported {
                         hw.photoOutput.isAppleProRAWEnabled = true
                     }
@@ -372,7 +378,8 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private nonisolated static func configurePreviewConnection(
         on videoDataOutput: AVCaptureVideoDataOutput,
-        mirrored: Bool = false
+        mirrored: Bool = false,
+        device: AVCaptureDevice? = nil
     ) {
         guard let connection = videoDataOutput.connection(with: .video) else { return }
         if connection.isVideoRotationAngleSupported(90) {
@@ -381,6 +388,33 @@ final class CameraEngine: NSObject, ObservableObject {
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = mirrored
+        }
+        applyVideoStabilization(to: connection, device: device, isPreview: true)
+    }
+
+    private nonisolated static func applyVideoStabilization(
+        to connection: AVCaptureConnection,
+        device: AVCaptureDevice?,
+        isPreview: Bool
+    ) {
+        guard connection.isVideoStabilizationSupported else { return }
+        let preferredModes: [AVCaptureVideoStabilizationMode]
+        if isPreview {
+            if #available(iOS 17.0, *) {
+                preferredModes = [.previewOptimized, .standard, .auto]
+            } else {
+                preferredModes = [.standard, .auto]
+            }
+        } else {
+            preferredModes = [.cinematicExtended, .cinematic, .standard, .auto]
+        }
+
+        if let device {
+            if let best = preferredModes.first(where: { device.activeFormat.isVideoStabilizationModeSupported($0) }) {
+                connection.preferredVideoStabilizationMode = best
+            }
+        } else {
+            connection.preferredVideoStabilizationMode = isPreview ? .standard : .auto
         }
     }
 
@@ -551,7 +585,11 @@ final class CameraEngine: NSObject, ObservableObject {
                 } else if let previous = hw.videoInput, hw.session.canAddInput(previous) {
                     hw.session.addInput(previous)
                 }
-                Self.configurePreviewConnection(on: hw.videoDataOutput, mirrored: position == .front)
+                Self.configurePreviewConnection(
+                    on: hw.videoDataOutput,
+                    mirrored: position == .front,
+                    device: targetDevice
+                )
                 hw.session.commitConfiguration()
                 Self.configureMetadataObjectTypes(on: hw.metadataOutput, enabled: shouldScanQR)
             }
@@ -1063,7 +1101,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let resolution = photoResolution
         let currentFlash = flashMode
         let hw = hardware
-        let captureAngle = orientationObserver.captureVideoRotationAngle
+        let captureAngle = orientationObserver.captureVideoRotationAngle(isFrontCamera: cameraPosition == .front)
 
         hw.sessionQueue.async { [weak self] in
             if let photoConnection = hw.photoOutput.connection(with: .video),
@@ -1115,11 +1153,6 @@ final class CameraEngine: NSObject, ObservableObject {
         activePhotoDelegates.removeValue(forKey: settingsID)
         switch result {
         case .success(let payload):
-        if let thumbSource = payload.alternateData ?? Optional(payload.primaryData),
-               let uiImage = UIImage(data: thumbSource) {
-                lastCapturedThumbnail = uiImage
-            }
-
             var primaryToSave = payload.primaryData
             var alternateToSave = payload.alternateData
 
@@ -1140,6 +1173,13 @@ final class CameraEngine: NSObject, ObservableObject {
                         grain: monitoring.filmGrainEnabled
                     )
                 }
+            }
+
+            if let thumbSource = alternateToSave ?? Optional(primaryToSave),
+               let uiImage = UIImage(data: thumbSource) {
+                lastCapturedThumbnail = uiImage
+                lastCapturedImage = uiImage
+                lastCapturedSummary = "\(formatKind.rawValue) • \(resolution.label)"
             }
 
             if externalStorage.isReadyForExternalWrite, let folder = externalStorage.externalFolderURL {
@@ -1244,6 +1284,10 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         case .heif:
             settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: processedCodec])
+        }
+
+        if formatKind != .p0RAW {
+            settings.photoQualityPrioritization = hw.photoOutput.maxPhotoQualityPrioritization
         }
 
         if hw.photoOutput.supportedFlashModes.contains(flashMode.avFlashMode) {
@@ -1433,6 +1477,10 @@ final class CameraEngine: NSObject, ObservableObject {
             presetBanks: encodedBanks
         )
         persistence.saveRetainedPreferences(prefs)
+    }
+
+    func clearViewfinderFrame() {
+        hardware.viewfinderRenderer?.clearFrame()
     }
 
     func recordBackgroundTimestamp() {
@@ -1683,7 +1731,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
         let preset = videoCodecPreset
         let stealth = stealthOrientationLock
-        let captureAngle = orientationObserver.captureVideoRotationAngle
+        let captureAngle = orientationObserver.captureVideoRotationAngle(isFrontCamera: cameraPosition == .front)
         let externalFolder = externalStorage.isReadyForExternalWrite ? externalStorage.externalFolderURL : nil
         let lensMetaLabel = monitoring.customLensLabel.isEmpty
             ? (monitoring.anamorphicDesqueeze == .none ? nil : "Anamorphic \(monitoring.anamorphicDesqueeze.rawValue)")
@@ -1702,6 +1750,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 if connection.isVideoRotationAngleSupported(targetAngle) {
                     connection.videoRotationAngle = targetAngle
                 }
+                Self.applyVideoStabilization(to: connection, device: hw.videoInput?.device, isPreview: false)
             }
 
             if let lensMetaLabel {
@@ -1766,6 +1815,8 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
             self.recordingStartTimestamp = nil
             if let thumb {
                 self.lastCapturedThumbnail = thumb
+                self.lastCapturedImage = thumb
+                self.lastCapturedSummary = "\(self.videoCodecPreset.shortLabel) • \(self.videoFrameRate.label)fps"
             }
             if let error {
                 self.errorMessage = "Video recording failed: \(error.localizedDescription)"

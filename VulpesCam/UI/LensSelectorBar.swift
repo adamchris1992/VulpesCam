@@ -8,59 +8,37 @@ struct LensSelectorBar: View {
     let onSelectLens: (LensOption) -> Void
     let onSelectMacroMode: (MacroMode) -> Void
 
-    @State private var isZoomExpanded = false
     @State private var isMacroExpanded = false
 
     private var isLandscape: Bool { abs(rotationAngle.degrees) == 90 }
 
     var body: some View {
         HStack(spacing: 8) {
-            if isZoomExpanded {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(LensOption.allCases) { lens in
-                            let selected = selectedLens == lens
-                            Button {
-                                onSelectLens(lens)
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    isZoomExpanded = false
-                                }
-                            } label: {
-                                Text(lens.rawValue)
-                                    .font(.system(size: 11, weight: .bold))
-                                    .monospacedDigit()
-                                    .padding(.horizontal, 10)
-                                    .frame(height: VulpesMetrics.pillHeight)
-                                    .background(selected ? Color.vulpesAmber : Color.vulpesHUD)
-                                    .foregroundColor(selected ? .black : .white)
-                                    .overlay(Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
-                                    .clipShape(Capsule())
-                                    .rotationEffect(rotationAngle)
-                                    .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(LensOption.allCases) { lens in
+                        let selected = selectedLens == lens
+                        Button {
+                            onSelectLens(lens)
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                isMacroExpanded = false
                             }
+                        } label: {
+                            Text(lens.rawValue)
+                                .font(.system(size: 11, weight: .bold))
+                                .monospacedDigit()
+                                .padding(.horizontal, 9)
+                                .frame(height: VulpesMetrics.pillHeight)
+                                .background(selected ? Color.vulpesAmber : Color.vulpesHUD)
+                                .foregroundColor(selected ? .black : .white)
+                                .overlay(Capsule().stroke(selected ? Color.vulpesAmber : Color.vulpesBorder, lineWidth: 1))
+                                .clipShape(Capsule())
+                                .rotationEffect(rotationAngle)
+                                .frame(minWidth: 38, minHeight: VulpesMetrics.minHitTarget)
                         }
+                        .accessibilityLabel("Zoom \(lens.rawValue)")
                     }
                 }
-            } else {
-                Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        isMacroExpanded = false
-                        isZoomExpanded = true
-                    }
-                } label: {
-                    Text(formattedZoom)
-                        .font(.system(size: 12, weight: .bold))
-                        .monospacedDigit()
-                        .padding(.horizontal, 14)
-                        .frame(height: VulpesMetrics.pillHeight)
-                        .background(Color.vulpesHUD)
-                        .foregroundColor(.vulpesAmber)
-                        .overlay(Capsule().stroke(Color.vulpesBorder, lineWidth: 1))
-                        .clipShape(Capsule())
-                        .rotationEffect(rotationAngle)
-                        .frame(minWidth: VulpesMetrics.minHitTarget, minHeight: VulpesMetrics.minHitTarget)
-                }
-                .accessibilityLabel("Zoom Level")
             }
 
             Spacer(minLength: 4)
@@ -91,7 +69,6 @@ struct LensSelectorBar: View {
             } else {
                 Button {
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        isZoomExpanded = false
                         isMacroExpanded = true
                     }
                 } label: {

@@ -1,4 +1,6 @@
 import AVFoundation
+import ImageIO
+import UIKit
 import XCTest
 @testable import VulpesCam
 
@@ -317,5 +319,61 @@ final class VulpesCamTests: XCTestCase {
         XCTAssertNil(text.actionURL)
         XCTAssertEqual(text.kind, .text("Serial: VC-2026-0042"))
         XCTAssertEqual(text.copyableText, "Serial: VC-2026-0042")
+    }
+
+    func testVideoRotationAngleBackAndFrontCamera() {
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .portrait, isFrontCamera: false), 90)
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .portraitUpsideDown, isFrontCamera: false), 270)
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .landscapeLeft, isFrontCamera: false), 0)
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .landscapeRight, isFrontCamera: false), 180)
+
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .portrait, isFrontCamera: true), 90)
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .landscapeLeft, isFrontCamera: true), 180)
+        XCTAssertEqual(DeviceOrientationObserver.videoRotationAngle(for: .landscapeRight, isFrontCamera: true), 0)
+    }
+
+    func testBakeLookPreservesPortraitOrientation() throws {
+        guard let renderer = MetalViewfinderRenderer() else {
+            throw XCTSkip("Metal device unavailable in this test environment")
+        }
+
+        // Create a landscape 120x60 bitmap tagged with EXIF Orientation 6 (90° CW -> 60x120 portrait)
+        let width = 120
+        let height = 60
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let cgImage = ctx.makeImage() else {
+            XCTFail("Failed to create test CGImage")
+            return
+        }
+
+        let mutableData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(mutableData, "public.jpeg" as CFString, 1, nil) else {
+            XCTFail("Failed to create CGImageDestination")
+            return
+        }
+        let props: [CFString: Any] = [kCGImagePropertyOrientation: 6]
+        CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let bakedData = renderer.bakeLookIfNeeded(
+            imageData: mutableData as Data,
+            lut: CubeLUTParser.builtInRec709LUT(),
+            halation: false,
+            grain: false
+        )
+
+        guard let bakedImage = UIImage(data: bakedData) else {
+            XCTFail("Failed to decode baked image")
+            return
+        }
+        XCTAssertGreaterThan(bakedImage.size.height, bakedImage.size.width)
     }
 }

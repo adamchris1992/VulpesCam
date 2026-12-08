@@ -86,7 +86,11 @@ final class DeviceOrientationObserver: ObservableObject {
 
     /// Corresponding `AVCaptureConnection.videoRotationAngle` for upright photo/video capture.
     var captureVideoRotationAngle: CGFloat {
-        Self.videoRotationAngle(for: deviceOrientation)
+        Self.videoRotationAngle(for: deviceOrientation, isFrontCamera: false)
+    }
+
+    func captureVideoRotationAngle(isFrontCamera: Bool) -> CGFloat {
+        Self.videoRotationAngle(for: deviceOrientation, isFrontCamera: isFrontCamera)
     }
 
     static func isValidInterfaceOrientation(_ orientation: UIDeviceOrientation) -> Bool {
@@ -111,12 +115,12 @@ final class DeviceOrientationObserver: ObservableObject {
         }
     }
 
-    static func videoRotationAngle(for orientation: UIDeviceOrientation) -> CGFloat {
+    static func videoRotationAngle(for orientation: UIDeviceOrientation, isFrontCamera: Bool = false) -> CGFloat {
         switch orientation {
         case .landscapeLeft:
-            return 0
+            return isFrontCamera ? 180 : 0
         case .landscapeRight:
-            return 180
+            return isFrontCamera ? 0 : 180
         case .portraitUpsideDown:
             return 270
         default:

@@ -124,6 +124,16 @@ final class MetalViewfinderRenderer: NSObject, MTKViewDelegate, @unchecked Senda
         self.mtkView = view
     }
 
+    func clearFrame() {
+        frameLock.lock()
+        latestPixelBuffer = nil
+        frameLock.unlock()
+
+        Task { @MainActor [weak self] in
+            self?.mtkView?.draw()
+        }
+    }
+
     func updateFrame(_ pixelBuffer: CVPixelBuffer) {
         frameLock.lock()
         latestPixelBuffer = pixelBuffer
@@ -166,9 +176,22 @@ final class MetalViewfinderRenderer: NSObject, MTKViewDelegate, @unchecked Senda
         let phase = frameCounter
         frameLock.unlock()
 
-        guard let pixelBuffer,
-              let drawable = view.currentDrawable,
+        guard let drawable = view.currentDrawable,
               let commandBuffer = commandQueue.makeCommandBuffer() else {
+            return
+        }
+
+        guard let pixelBuffer else {
+            if let rpd = view.currentRenderPassDescriptor {
+                rpd.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+                rpd.colorAttachments[0].loadAction = .clear
+                rpd.colorAttachments[0].storeAction = .store
+                if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: rpd) {
+                    encoder.endEncoding()
+                }
+            }
+            commandBuffer.present(drawable)
+            commandBuffer.commit()
             return
         }
 
@@ -321,7 +344,7 @@ final class MetalViewfinderRenderer: NSObject, MTKViewDelegate, @unchecked Senda
         grain: Bool
     ) -> Data {
         guard lut != nil || halation || grain,
-              let inputImage = CIImage(data: imageData) else {
+              let inputImage = CIImage(data: imageData, options: [.applyOrientationProperty: true]) else {
             return imageData
         }
 
